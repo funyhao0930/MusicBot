@@ -1,3 +1,4 @@
+import re
 import tempfile
 import subprocess
 import unittest
@@ -357,8 +358,8 @@ class WebUIExtendedAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('id="progress-track"', html)
         self.assertIn('id="volume-icon"', html)
         self.assertIn('aria-pressed="false"', html)
-        self.assertIn('/assets/styles.css?v=25', html)
-        self.assertIn('/assets/app.js?v=34', html)
+        self.assertIn('/assets/styles.css?v=26', html)
+        self.assertIn('/assets/app.js?v=36', html)
 
         response = await self.client.get("/assets/styles.css")
         self.assertEqual(response.status, 200)
@@ -387,11 +388,13 @@ class WebUIExtendedAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await response.read()).startswith(b"RIFF"))
 
         # the self-hosted UI face must be served as bytes, not decoded as text
-        self.assertIn('/assets/figtree-latin-wght.woff2', html)
-        response = await self.client.get("/assets/figtree-latin-wght.woff2")
-        self.assertEqual(response.status, 200)
-        self.assertEqual(response.content_type, "font/woff2")
-        self.assertTrue((await response.read()).startswith(b"wOF2"))
+        self.assertIn('/assets/instrument-sans-latin-wght.woff2', html)
+        # Figtree, 2.0's face, stays served for the one-time upgrade overlay that still shows the 2.0 look
+        for font in ("instrument-sans-latin-wght.woff2", "figtree-latin-wght.woff2"):
+            response = await self.client.get(f"/assets/{font}")
+            self.assertEqual(response.status, 200, font)
+            self.assertEqual(response.content_type, "font/woff2")
+            self.assertTrue((await response.read()).startswith(b"wOF2"), font)
 
         response = await self.client.get("/assets/app.js")
         self.assertEqual(response.status, 200)
@@ -710,24 +713,28 @@ const response = (ok, payload) => ({
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    async def test_interface_v3_ships_beside_v2(self):
+    async def test_interface_31_is_the_only_interface(self):
         response = await self.client.get("/")
         html = await response.text()
-        # 2.0 stays the default; 3.0 is a second stylesheet the inline script enables before the first paint
-        self.assertIn('id="ui-v3-stylesheet"', html)
-        self.assertIn('/assets/styles-v3.css?v=12', html)
-        self.assertIn('media="not all"', html)
-        self.assertIn('localStorage.getItem("musicbot.uiVersion")', html)
-        self.assertIn('data-ui-version="2"', html)
-        self.assertIn('data-ui-version="3"', html)
+        # 3.1 retired 2.0 and the version switch: one interface, a night / day theme applied before the first paint
+        for gone in ('data-ui-version=', 'id="ui-intro"', "musicbot.uiWelcome", "musicbot.uiOldie", 'media="not all"', "不再顯示"):
+            self.assertNotIn(gone, html)
+        self.assertIn('root.dataset.ui = "3"', html)
+        self.assertIn('localStorage.getItem("musicbot.uiTheme")', html)
+        self.assertIn('<meta name="color-scheme" content="dark light">', html)
+        self.assertIn('class="ui-version-tag"', html)
         self.assertIn('id="ui-theme-toggle"', html)
-        self.assertIn('id="ui-intro"', html)
-        self.assertIn('id="ui-intro-dismiss"', html)
-        self.assertIn("不再顯示", html)
         self.assertIn('id="queue-grabber"', html)
         self.assertIn('data-px="play"', html)
-        # the version switch sits in the sidebar, outside the local-only pages, so public viewers get it too
+        # the theme switch sits in the sidebar, outside the local-only pages, so public viewers get it too
         self.assertLess(html.index('id="sidebar-prefs"'), html.index('<main class="main panel"'))
+        # a browser that has not seen 3.1 upgrades from the look it had; storage-blocked or old browsers skip it
+        self.assertIn('localStorage.getItem("musicbot.uiIntroSeen.v31")', html)
+        self.assertIn('"attachShadow" in Element.prototype', html)
+        # the upgrade overlay is up before the design system and app.js run; the bridge needs the bundle
+        order = ["lumen-upgrade.js", "lumen.js", "lumen-bundle.js", "lumen-bridge.js", "app.js"]
+        positions = [html.index(f"/assets/{name}?v=") for name in order]
+        self.assertEqual(positions, sorted(positions))
 
         response = await self.client.get("/assets/styles-v3.css")
         self.assertEqual(response.status, 200)
@@ -736,19 +743,14 @@ const response = (ok, payload) => ({
         self.assertIn('[data-ui="3"]', css)
         self.assertIn('[data-theme="light"]', css)
         self.assertIn("prefers-reduced-motion", css)
-        # the 2.0 → 3.0 welcome hides the app until it plays; a failsafe must bring the app back even if app.js never runs
-        self.assertIn('sessionStorage.getItem("musicbot.uiWelcome")', html)
-        self.assertIn("html[data-ui-welcome] .app-shell", css)
-        self.assertIn("v3-welcome-failsafe", css)
+        self.assertNotIn("v3-welcome", css)
         # night ⇄ day crossfades the whole page on easeOutExpo through a view transition
         self.assertIn("html.is-theme-fading::view-transition-old(root)", css)
         self.assertIn("cubic-bezier(.16, 1, .3, 1)", css)
-        # 3.0 → 2.0 teases whoever went back, with the same never-stay-hidden failsafe
-        self.assertIn('sessionStorage.getItem("musicbot.uiOldie")', html)
         response = await self.client.get("/assets/styles.css")
-        legacy_css = await response.text()
-        self.assertIn("html[data-ui-oldie] .app-shell", legacy_css)
-        self.assertIn("oldie-failsafe", legacy_css)
+        skeleton_css = await response.text()
+        for gone in ("oldie", ".ui-intro", ".ui-version-option", "is-ui-leaving"):
+            self.assertNotIn(gone, skeleton_css)
 
         for font in (
             "instrument-sans-latin-wght.woff2",
@@ -762,20 +764,112 @@ const response = (ok, payload) => ({
             self.assertEqual(response.content_type, "font/woff2")
             self.assertTrue((await response.read()).startswith(b"wOF2"), font)
 
-        # the light and motion come from the design system's own component styles and their React-free port
-        self.assertIn('/assets/lumen.css?v=3', html)
-        self.assertIn('id="ui-lumen-stylesheet"', html)
-        self.assertLess(html.index("/assets/lumen.js"), html.index("/assets/app.js"))
+        # the rest of the page keeps the React-free port of the design system's styles
         response = await self.client.get("/assets/lumen.css")
         self.assertEqual(response.status, 200)
         self.assertEqual(response.content_type, "text/css")
         lumen_css = await response.text()
-        for rule in (".lg-glass", ".lg-rim-outer", ".lg-saber-bloom", ".lg-btn-lit", ".lg-switch", ".lg-slider", ".lg-toast"):
+        for rule in (".lg-glass", ".lg-rim-outer", ".lg-btn-lit", ".lg-switch", ".lg-toast"):
             self.assertIn(rule, lumen_css)
         self.assertNotIn("fonts.googleapis.com", lumen_css)
         response = await self.client.get("/assets/lumen.js")
         self.assertEqual(response.status, 200)
         self.assertIn("window.LumenLite", await response.text())
+
+    async def test_lumen_31_assets_are_served(self):
+        # the design system's real bundle (React + WebGL glass), self-hosted fonts instead of Google Fonts
+        response = await self.client.get("/assets/lumen-bundle.js")
+        self.assertEqual(response.status, 200)
+        self.assertIn("javascript", response.content_type)
+        bundle = await response.text()
+        self.assertIn("Defines window.Lumen", bundle[:600])
+        self.assertIn("var Lumen=", bundle[:1000])
+
+        response = await self.client.get("/assets/lumen-bridge.js")
+        self.assertEqual(response.status, 200)
+        self.assertIn("javascript", response.content_type)
+        bridge = await response.text()
+        self.assertIn("window.LumenBridge", bridge)
+        for component in ("GlassButton", "RangeSlider", "ThemeToggle", "PixelDisplay", "GlassSelect",
+                          "GlassTabs", "GlassCard", "GlassToaster", "Switch", "Checkbox"):
+            self.assertIn(component, bridge)
+        # every control wears real glass, including the ones app.js builds later (settings rows, permission groups)
+        self.assertIn("function scan(node)", bridge)
+        self.assertIn("function watchPage()", bridge)
+        self.assertIn("function sweep()", bridge)
+        # the page nav: a column in the sidebar, the floating tab bar on phones (on its own glass card)
+        self.assertIn('orientation: phone.matches ? "horizontal" : "vertical"', bridge)
+        self.assertIn('backdrop(host, "tabbar"', bridge)
+        # a new toast replaces the one before; the glass looks again after a page switch
+        self.assertIn("L.toast.dismiss(lastToast)", bridge)
+        self.assertIn("function refreshGlassOnPageSwitch()", bridge)
+
+        response = await self.client.get("/assets/styles-lumen.css")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.content_type, "text/css")
+        lumen_css = await response.text()
+        # native twins leave the layout (the glass engine skips display: none) and 3.0's faux-glass variables stay out
+        self.assertIn("html.lumen-bridge .lumen-twin { display: none !important; }", lumen_css)
+        self.assertIn("[data-glass-host] { --glass-tint: initial;", lumen_css)
+        # glass behind boxes (fields, dialogs, the mini player) and the surfaces 3.0 glazed with CSS now flat
+        self.assertIn(".lumen-host.lumen-backdrop { position: absolute; inset: 0;", lumen_css)
+        self.assertIn("-webkit-backdrop-filter: none !important; backdrop-filter: none !important;", lumen_css)
+        self.assertIn('[data-ui="3"] .player-bar { background: var(--surface); box-shadow: none;', lumen_css)
+        # the bundle's Tailwind preflight zeroes margins: modal dialogs get their centring back
+        self.assertIn("html.lumen-bridge dialog:modal { margin: auto; }", lumen_css)
+        # a twin the page hides takes its glass with it
+        self.assertIn('html[data-mode="public"] [data-local-only] + .lumen-host', lumen_css)
+        # the upgrade hides the app until its overlay is up; a failsafe brings it back even if no script runs
+        self.assertIn("html[data-upgrade-from]:not(.is-upgrading) .app-shell", lumen_css)
+        self.assertIn("upgrade-failsafe", lumen_css)
+
+        response = await self.client.get("/assets/lumen-upgrade.js")
+        self.assertEqual(response.status, 200)
+        self.assertIn("javascript", response.content_type)
+        upgrade = await response.text()
+        self.assertIn('"musicbot.uiIntroSeen.v31"', upgrade)
+        self.assertIn("糖音機 3.1 更新了", upgrade)
+
+        # the old looks live on only inside the upgrade overlay's shadow root, scoped to :host
+        for name in ("legacy-2.css", "legacy-3.css", "legacy-3-glass.css"):
+            response = await self.client.get(f"/assets/{name}")
+            self.assertEqual(response.status, 200, name)
+            self.assertEqual(response.content_type, "text/css", name)
+            legacy = re.sub(r"/\*.*?\*/", "", await response.text(), flags=re.S)
+            self.assertIn(":host", legacy, name)
+            self.assertNotIn('[data-ui="3"]', legacy, name)
+            self.assertNotIn(":root", legacy, name)
+
+    async def test_upgrade_runs_only_for_browsers_that_have_not_seen_31(self):
+        upgrade_js = Path(__file__).parents[1] / "musicbot" / "webui_assets" / "lumen-upgrade.js"
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+for (const from of [undefined, "", "4"]) {
+  let touched = false;
+  const poke = () => { touched = true; return null; };
+  const context = {
+    window: { addEventListener: poke },
+    document: { documentElement: { dataset: from === undefined ? {} : { upgradeFrom: from } }, createElement: poke,
+                addEventListener: poke, readyState: "complete", querySelector: poke, getElementById: poke },
+    localStorage: { getItem() { return null; }, setItem: poke, removeItem: poke },
+    matchMedia() { return { matches: false }; },
+    setTimeout: poke, setInterval: poke,
+    console,
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  if (touched) throw new Error(`data-upgrade-from=${from} must leave the page alone`);
+}
+"""
+        result = subprocess.run(
+            ["node", "-e", harness, str(upgrade_js)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     async def test_lumen_port_stays_out_of_v2(self):
         lumen_js = Path(__file__).parents[1] / "musicbot" / "webui_assets" / "lumen.js"
@@ -822,94 +916,68 @@ if (!L.active()) throw new Error("data-ui=3 should read as active");
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    async def test_frontend_interface_version_preferences(self):
+    async def test_frontend_ui_theme_preferences(self):
         app_js = Path(__file__).parents[1] / "musicbot" / "webui_assets" / "app.js"
         harness = r"""
 const fs = require("fs");
 const vm = require("vm");
 const source = fs.readFileSync(process.argv[1], "utf8");
 const store = new Map();
-let reloads = 0;
 let blocked = false;
-let timers = [];
-const session = new Map();
 const rootClasses = new Set();
-const root = { dataset: {}, classList: { add(name) { rootClasses.add(name); } }, style: { setProperty() {} } };
+const root = { dataset: { ui: "3" }, classList: { add(name) { rootClasses.add(name); }, remove(name) { rootClasses.delete(name); } }, style: { setProperty() {} } };
+const meta = { content: "", setAttribute(key, value) { this[key] = value; } };
+const toggle = { checked: false, attrs: {}, setAttribute(key, value) { this.attrs[key] = value; } };
+const bridged = [];
 const document = {
   documentElement: root,
   addEventListener() {},
-  querySelector() { return null; },
+  querySelector(selector) { return selector === "#ui-theme-toggle" ? toggle : selector.startsWith("meta") ? meta : null; },
   querySelectorAll() { return []; },
 };
 const context = {
   document,
   window: { addEventListener() {} },
-  location: { reload() { reloads += 1; } },
+  location: { reload() { throw new Error("3.1 has no version to reload into"); } },
   localStorage: {
     getItem(key) { if (blocked) throw new Error("blocked"); return store.has(key) ? store.get(key) : null; },
     setItem(key, value) { if (blocked) throw new Error("blocked"); store.set(key, String(value)); },
   },
-  sessionStorage: {
-    getItem(key) { return session.has(key) ? session.get(key) : null; },
-    setItem(key, value) { session.set(key, String(value)); },
-    removeItem(key) { session.delete(key); },
-  },
+  matchMedia() { return { matches: false }; },
   console,
   performance: { now: () => 0 },
   requestAnimationFrame() {},
   setInterval() {},
-  setTimeout(fn) { timers.push(fn); },
+  setTimeout() {},
+  LumenBridge: { syncTheme(light) { bridged.push(light); } },
 };
 context.globalThis = context;
 vm.createContext(context);
 vm.runInContext(source, context);
 const run = code => vm.runInContext(code, context);
-const flushTimers = () => { const due = timers; timers = []; due.forEach(fn => fn()); };
 
-if (run("uiVersion()") !== "2") throw new Error("2.0 must be the default");
-if (!run("shouldShowUiIntro()")) throw new Error("a first visit should see the 3.0 invitation");
+for (const gone of ["uiVersion", "setUiVersion", "shouldShowUiIntro", "playUiWelcome", "playUiOldie", "welcomeMarkMarkup", "enhanceLumen", "BRIDGED_CONTROLS"]) {
+  if (run(`typeof ${gone}`) !== "undefined") throw new Error(`${gone} should be gone with the version switch`);
+}
 
-store.set("musicbot.uiIntroDismissed", "1");
-if (run("shouldShowUiIntro()")) throw new Error("不再顯示 must keep the invitation away");
-store.delete("musicbot.uiIntroDismissed");
-
-timers = [];
-run('setUiVersion("3")');
-if (store.get("musicbot.uiVersion") !== "3") throw new Error("choosing 3.0 was not remembered");
-if (session.get("musicbot.uiWelcome") !== "1") throw new Error("2.0 → 3.0 should ask the next page for the welcome animation");
-if (!rootClasses.has("is-ui-leaving")) throw new Error("2.0 should fade out before the reload");
-if (reloads !== 0) throw new Error("the reload should wait for the fade-out");
-flushTimers();
-if (reloads !== 1) throw new Error("switching versions should reload into the other interface");
-if (run("shouldShowUiIntro()")) throw new Error("someone who picked a version should not be invited again");
-
-root.dataset.ui = "3";
-if (run("uiVersion()") !== "3") throw new Error("data-ui=3 should read as 3.0");
-run('setUiVersion("3")');
-if (reloads !== 1) throw new Error("picking the current version should not reload");
-timers = [];
-run('setUiVersion("2")');
-if (session.get("musicbot.uiOldie") !== "1") throw new Error("3.0 → 2.0 should ask 2.0 for its teasing arrival");
-flushTimers();
-if (reloads !== 2) throw new Error("going back to 2.0 should reload once the glass has slid over");
-root.dataset.ui = "3";
-
+if (run("uiTheme()") !== "dark") throw new Error("night should be the default");
 run('setUiTheme("light")');
 if (root.dataset.theme !== "light" || store.get("musicbot.uiTheme") !== "light") throw new Error("day theme was not applied");
+if (!toggle.checked || toggle.attrs["aria-label"] !== "晝主題：開") throw new Error("the native switch should follow the theme");
+if (bridged.at(-1) !== true) throw new Error("the design system's glass should turn to the day light");
+if (meta.content !== "#e8e6e1") throw new Error("the browser chrome should take the day surface");
+run('setUiTheme("sepia")');
+if (root.dataset.theme !== "dark" || bridged.at(-1) !== false || meta.content !== "#08090b") throw new Error("anything but light should be night");
 
 blocked = true;
-if (run('readPreference("musicbot.uiVersion")') !== null) throw new Error("blocked storage should read as unset");
-run('setUiTheme("dark")');
-if (root.dataset.theme !== "dark") throw new Error("blocked storage must not stop the theme switch");
-
-const mark = run("welcomeMarkMarkup()");
-const litDots = run('WELCOME_MARK.join("").split("#").length - 1');
-if ((mark.match(/class="w-on"/g) || []).length !== litDots) throw new Error("the welcome 3.0 should light exactly its glyph dots");
-if ((mark.match(/class="w-off"/g) || []).length !== 15 * 9) throw new Error("the welcome display should have a full dim dot grid");
+if (run('readPreference("musicbot.uiTheme")') !== null) throw new Error("blocked storage should read as unset");
+run('setUiTheme("light")');
+if (root.dataset.theme !== "light") throw new Error("blocked storage must not stop the theme switch");
 
 const markup = run('pixelIconMarkup("play")');
 if (!markup.includes("<rect") || !markup.includes('class="px-on"')) throw new Error("pixel glyphs did not render");
 if (run('pixelIconMarkup("missing")') !== "") throw new Error("unknown glyphs should be left alone");
+if (!run("globalThis.MusicBotPixelSources")) throw new Error("the upgrade needs the original icons to restore 2.0's look");
 """
         result = subprocess.run(
             ["node", "-e", harness, str(app_js)],

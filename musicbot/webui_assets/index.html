@@ -3,39 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#050506">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#08090b">
   <title>糖音機 控制中心</title>
-  <link rel="preload" href="/assets/figtree-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/assets/styles.css?v=25">
-  <link rel="stylesheet" href="/assets/lumen.css?v=3" id="ui-lumen-stylesheet" media="not all">
-  <link rel="stylesheet" href="/assets/styles-v3.css?v=12" id="ui-v3-stylesheet" media="not all">
+  <link rel="preload" href="/assets/instrument-sans-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/styles.css?v=26">
+  <link rel="stylesheet" href="/assets/lumen.css?v=4">
+  <link rel="stylesheet" href="/assets/styles-v3.css?v=13">
+  <link rel="stylesheet" href="/assets/styles-lumen.css?v=11">
   <script>
-    /* 2.0 / 3.0: each browser keeps its own choice; decided before the first paint so the other look never flashes */
+    /* 3.1 is the only interface; each browser keeps its own night / day theme, applied before the first paint.
+       A browser that has not seen 3.1 yet first shows the look it had (2.0 or 3.0) and upgrades from it (lumen-upgrade.js);
+       until that overlay is up the app stays hidden, so 3.1 never flashes before the old look. */
     (function () {
-      var root = document.documentElement, ui = "2", theme = "dark";
+      var root = document.documentElement, theme = "dark", seen = true, from = "2";
       try {
-        ui = localStorage.getItem("musicbot.uiVersion") === "3" ? "3" : "2";
         theme = localStorage.getItem("musicbot.uiTheme") === "light" ? "light" : "dark";
-      } catch (error) { /* storage blocked: 2.0 */ }
-      root.dataset.ui = ui;
-      if (ui === "3") {
-        root.dataset.theme = theme;
-        // just switched over from 2.0: keep the app hidden until the welcome animation takes over
-        try { if (sessionStorage.getItem("musicbot.uiWelcome") === "1") root.dataset.uiWelcome = "1"; } catch (error) { /* no welcome */ }
-        // a stylesheet parsed as media="not all" never holds back the first paint (or the scripts), so merely flipping
-        // its media would paint 2.0 for a moment while 3.0 loads; written by the parser, the 3.0 sheets block like any other
-        ["ui-lumen-stylesheet", "ui-v3-stylesheet"].forEach(function (id) {
-          var sheet = document.getElementById(id);
-          if (!sheet) return;
-          var href = sheet.getAttribute("href");
-          sheet.parentNode.removeChild(sheet);
-          document.write('<link rel="stylesheet" href="' + href + '" id="' + id + '">');
-        });
-      } else {
-        // just switched back from 3.0: 2.0 has a word with whoever did that before it shows itself
-        try { if (sessionStorage.getItem("musicbot.uiOldie") === "1") root.dataset.uiOldie = "1"; } catch (error) { /* no teasing */ }
-      }
+        seen = localStorage.getItem("musicbot.uiIntroSeen.v31") === "1";
+        from = localStorage.getItem("musicbot.uiVersion") === "3" ? "3" : "2";
+      } catch (error) { /* storage blocked: no notice, no upgrade */ }
+      root.dataset.ui = "3";
+      root.dataset.theme = theme;
+      if (!seen && "attachShadow" in Element.prototype) root.dataset.upgradeFrom = from;
     })();
   </script>
 </head>
@@ -75,13 +64,7 @@
       </nav>
 
       <div class="sidebar-prefs" id="sidebar-prefs">
-        <div class="ui-version" role="group" aria-label="介面版本">
-          <span class="ui-version-label">介面</span>
-          <span class="ui-version-options">
-            <button class="ui-version-option" type="button" data-ui-version="2" aria-pressed="true" title="使用 2.0 介面">2.0</button>
-            <button class="ui-version-option" type="button" data-ui-version="3" aria-pressed="false" title="使用 3.0 介面">3.0</button>
-          </span>
-        </div>
+        <span class="ui-version-tag" title="糖音機 Web UI 3.1"><span class="visually-hidden">介面版本 </span>3.1</span>
         <input class="ui-theme-toggle" id="ui-theme-toggle" type="checkbox" role="switch" aria-label="晝主題" title="切換夜／晝">
       </div>
 
@@ -402,26 +385,15 @@
       </div>
     </form>
   </dialog>
-  <dialog class="ui-intro" id="ui-intro" aria-labelledby="ui-intro-title">
-    <form class="ui-intro-body" id="ui-intro-form" method="dialog">
-      <img class="ui-intro-meme" src="/assets/meme-dance.webp" alt="跳舞的企鵝" loading="lazy" decoding="async">
-      <div class="ui-intro-copy">
-        <h2 id="ui-intro-title">糖音機 3.0 來了</h2>
-        <p>新介面換上會發光的玻璃：夜晚是月光，白天是陽光，圖示改成點陣。手機打開就是播放頁，佇列從下面拉上來。</p>
-        <p class="ui-intro-hint">不喜歡的話，隨時可以在側欄的「介面」切回 2.0。</p>
-      </div>
-      <label class="ui-intro-dismiss"><input class="check" id="ui-intro-dismiss" type="checkbox"><span>不再顯示</span></label>
-      <div class="playlist-dialog-actions">
-        <button class="button secondary" id="ui-intro-stay" type="button">先用 2.0</button>
-        <button class="button primary" id="ui-intro-try" type="button">試試 3.0</button>
-      </div>
-    </form>
-  </dialog>
   <div class="reconnect-layer" id="reconnect-layer" hidden>
     <div class="reconnect-card"><img class="meme-reconnect" src="/assets/meme-hey.webp" alt="燈歪頭問：hey?" loading="lazy" decoding="async"><div class="spinner"></div><strong>正在重新連線</strong><p>控制台暫時失去 糖音機 回應。</p></div>
   </div>
 
-  <script src="/assets/lumen.js?v=4" defer></script>
-  <script src="/assets/app.js?v=34" defer></script>
+  <!-- the upgrade overlay goes up first, while the design system (1.8 MB) is still loading -->
+  <script src="/assets/lumen-upgrade.js?v=5" defer></script>
+  <script src="/assets/lumen.js?v=5" defer></script>
+  <script src="/assets/lumen-bundle.js?v=1" defer></script>
+  <script src="/assets/lumen-bridge.js?v=6" defer></script>
+  <script src="/assets/app.js?v=36" defer></script>
 </body>
 </html>

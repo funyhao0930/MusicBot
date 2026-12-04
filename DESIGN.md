@@ -480,62 +480,76 @@ A centered penguin meme (124px, 12px radius), then a white 16px/750 line and a s
 - **Don't** wrap row titles; truncate them with an ellipsis.
 - **Don't** use a meme to decorate a control. A meme may stand in for missing cover art wherever cover art appears, including inside the mini player's open-player button and the 正在播放 row, and may react beside content (stickers, toast avatars), but it is never a control's icon, badge or ornament.
 
-## 3.0 · Lumen Glass (opt-in)
+## 3.1 · Lumen Liquid Glass
 
-3.0 is a second skin that ships beside 2.0, built on the Lumen Glass design system (design canvas: https://claude.ai/artifact/ER3277pbpbioAAMyDSMtNH). Everything above still describes 2.0, which stays the default. 3.0 keeps the same HTML, the same app.js and the same layout grid. `styles-v3.css` loads on top of `styles.css` and every rule is scoped to `html[data-ui="3"]`.
+3.1 is the only interface. 2.0 and the 2.0／3.0 switch are retired. Everything above still describes the shared layout skeleton (`styles.css`: the grid, resizers, breakpoints, the queue and stage structure). Its colours, type and 2.0 icons are only the base the 3.1 skin covers.
 
-### Choosing a version
-- **Where:** the 介面 2.0／3.0 switch sits at the bottom of the sidebar (in the top strip on phones), outside the local-only pages, so public viewers get it too. In 3.0 it shares the row with the night or day switch. When the sidebar is dragged narrow (under about 230px), the row measures itself with a container query and drops the 介面 label first. If it still does not fit, the switch wraps onto its own line, so nothing overlaps.
-- **Storage:** each browser keeps its own choice in localStorage. `musicbot.uiVersion` holds the version and `musicbot.uiTheme` the 3.0 night or day theme. An inline script in `<head>` applies both before the first paint, so the other look never flashes. For 3.0 it writes the two 3.0 stylesheets in with `document.write` instead of flipping their `media="not all"`. A sheet parsed as non-matching never holds back the first paint or the scripts, so flipping it would paint 2.0 for a moment. That flash showed at the start of the welcome animation. If storage is blocked, the page falls back to 2.0.
-- **Switching:** a switch reloads the page instead of restyling it live.
-- **Welcome (2.0 → 3.0 only):** before the reload, 2.0 blurs back and sinks into the 3.0 dark over 320ms. It also leaves `musicbot.uiWelcome` in sessionStorage. The head script sees the flag and keeps the app hidden. app.js then plays the welcome once and clears the flag:
-  - **Beam (0–420ms):** a light-saber beam draws out from the centre, with a white-hot core and a rim-coloured glow.
-  - **Capsule (from 360ms):** the beam condenses into a lit Lumen glass capsule. It springs out on the knob spring, flat and wide first.
-  - **Dot display (280–1700ms):** a dim 15×9 dot display wakes up from the middle outwards. A dot-matrix "3.0" then lights up left to right, and each dot flashes white-hot as it lands.
-  - **Rim light (440–1940ms):** the rim light runs one full turn counter-clockwise and rests at the theme's light source.
-  - **Greeting (from 1000ms):** 歡迎來到 3.0 rises out of a blur.
-  - **Exit (2300ms):** the stage dissolves forward and the dark lifts. The sidebar, main, queue and player bar rise in 70ms apart. On phones the sidebar only fades, because it carries the fixed tab bar.
-  - **Skip and fallbacks:** a click or any key skips to the exit. Reduced motion turns it into a short fade. A 6s CSS failsafe reveals the app if app.js never runs.
-- **Going back (3.0 → 2.0 only):** 3.0 slides its glass to 2.0, sinks into the dark, and leaves `musicbot.uiOldie` in sessionStorage. 2.0 then teases whoever went back, in 2.0's own voice (Cascadia Mono, the penguin, the pink accent). A page that simply loads in 2.0 never plays it.
-  - **CRT on (0–520ms):** an old CRT clicks on.
-  - **Rewind (380–1300ms):** a VHS ◀◀ REWIND winds 3.0 back to 2.0, with a jittering, colour-split picture, a tracking band and a 1999 camcorder date stamp.
-  - **Landing (1300ms):** it lands on 2.0 with a thunk and ▶ PLAY. `meme-arms` pops up cackling, and the bubble says 你個過時老人，還在用舊版，哈哈！
-  - **TV off (3900ms):** the set switches off like an old TV and 2.0 fades in. The shell only fades; a transform would carry the fixed phone bars along.
-  - **Skip and fallbacks:** a click or any key skips it. Reduced motion keeps only the landed frame. An 8s failsafe reveals the app.
-- **First visit:** 2.0 shows the 糖音機 3.0 來了 dialog. It offers 試試 3.0 or 先用 2.0, plus a 不再顯示 checkbox (`musicbot.uiIntroDismissed`). Once a version is picked or the box is ticked, the dialog does not come back.
+3.1 is built on the Lumen Liquid Glass design system (design canvas: https://claude.ai/code/artifact/882c5b4d-e2f1-4804-9dea-81ba0378a198). The HTML, app.js and the layout grid are the same as before. The skin comes in layers:
+
+- `styles-v3.css`: 3.0's Lumen Glass skin. It remains the base for colours, type and layout, scoped to `html[data-ui="3"]`, which the head script always sets. Its CSS-imitated glass is overridden everywhere by `styles-lumen.css`. `lumen.js`, 3.0's React-free port, now only lends app.js its spring for the phone drawer; it puts no glass on the page.
+- `lumen-bundle.js`: the design system's own `components/bundle.js` (React 19, three.js and the liquid-glass WebGL engine, all MIT), served as is. The only change is that its Google Fonts link is not injected, because the fonts are self-hosted.
+- `lumen-bridge.js` and `styles-lumen.css`: they put the system's real components on the page's own controls.
+
+### Real glass and the bridge
+- **Where the real glass sits.** The design system forbids imitating its glass in CSS, so every control and floating surface wears the real, WebGL-refracting components:
+  - the transport, as three separate glass buttons: shuffle, prev, play, next, repeat, plus stop. Play is the tinted one, a solid ink capsule and the one lit control.
+  - progress and volume, as RangeSliders
+  - the night／day ThemeToggle in the sidebar
+  - the guild picker, as a GlassSelect
+  - the stage clock, as a PixelDisplay (the one dot-matrix number on screen)
+  - the 3.1 notice, as a GlassDialog
+  - the page nav, as GlassTabs: a vertical column in the sidebar, the floating tab bar on phones. On phones the tabs sit on their own GlassCard.
+  - every other `.button` and `.icon-button`, as a GlassButton. A primary button takes the tinted material, and a danger button keeps its red text.
+  - settings and log switches, as Switches; the queue's select-all, as a Checkbox. The row's own text stays the visible label.
+  - search fields, settings inputs, the playlist name fields and the dialog's select, each on a GlassCard laid under the native input
+  - the two dialogs, the reconnect card and the offline banner, each on a GlassCard
+  - the phone mini player, on a GlassCard
+  - toasts, through GlassToaster. A new toast dismisses the previous one, because stacked clear glass shows the older line through the newer one. A meme rides in the title as a round avatar.
+- **What stays flat.** The desktop player bar and the phone queue drawer are plain surfaces (`--surface`): large panels, not controls. The brand mark, the "no cover" label and a dragged queue row lost their CSS glass too. Controls inside queue and playlist rows (row checkboxes, trash, drag handles) stay native, styled with tokens. They repeat for every row, and a glass per row would refract a list that scrolls under it constantly.
+- **How the bridge works.** app.js keeps driving the same native elements. Each native control stays in the DOM as a twin. A twin keeps its id, its events and what the tests read. It is hidden with `display: none`, which the glass engine skips, so it never shows in a refraction. The real component mounts in a `.lumen-host` right after it:
+  - Clicks are forwarded to the twin.
+  - Slider moves write the twin's value and fire `input`. Release fires `change`.
+  - A MutationObserver re-renders on `disabled`, `aria-pressed` and `class` changes.
+  - app.js calls `LumenBridge.sync(el)` after writing a value property, which no observer sees.
+  - Updates are batched in a microtask and run through one React root per control.
+  - app.js builds some controls later (settings rows, permission groups, playlist pages). A body MutationObserver scans what it adds and mounts glass on the new controls. When their twins leave the page, a sweep unmounts the glass and removes the host.
+  - A twin app.js hides (`hidden`, or public mode's `[data-local-only]`) takes its glass with it.
+  - **Glass behind a box.** A GlassCard sits absolutely under the box's content, and the content siblings carry `data-glass-skip`, so the card refracts the page behind the box and not what sits on top of it.
+  - **After a page switch.** The glass caches what it saw behind itself and repaints only when something scrolls. The bridge reports a scroll from the newly shown page (120, 420 and 900ms after the switch), so no glass keeps the old page in its picture.
+  - The bundle's Tailwind preflight zeroes every margin, which takes away the browser's centring of a modal dialog. `dialog:modal` gets `margin: auto` back.
+- **Tone isolation.** The glass engine reads its tint and text tone from the CSS variables `--glass-tint` and friends, which 3.0's faux glass also defines. `[data-glass-host]` resets them. Without the reset, the dark page gave light glass with dark text. The page's unlayered form reset also skips Lumen elements, because Tailwind's layered rules would lose to it.
+
+### First load: the notice and the upgrade
+A browser that has not seen 3.1 (`musicbot.uiIntroSeen.v31` unset) gets the upgrade once:
+- **Before the first paint.** The head script writes `data-upgrade-from` with the look the browser had: `musicbot.uiVersion` = 3 gives 3.0, and anything else gives 2.0. The app stays hidden until the overlay is up. A 5s CSS failsafe reveals it if no script runs. Browsers with blocked storage or without Shadow DOM skip the upgrade.
+- **The overlay.** `lumen-upgrade.js` builds a fixed overlay. Its shadow root loads frozen copies of the old stylesheets (`legacy-2.css`, `legacy-3.css`, `legacy-3-glass.css`, rescoped to `:host`) and holds two clones of the live shell in the old look:
+  - a frames layer with the panels only
+  - a content layer with what sits inside them
+  - The overlay carries `data-glass-skip`, so the real glass never refracts it.
+  - From 2.0, the clone also gets its Lucide icons and plain controls back.
+  - The live 3.1 page stays rendered underneath, so the notice's glass has something real to bend.
+- **Notice.** A GlassDialog with the dancing penguin reads 糖音機 3.1 更新了 and has one button, 開始使用.
+- **The run (about 5s, then the clock).**
+  - **The wave.** One wavefront spreads from the screen's bottom-left corner at an even pace. Each block starts when the front reaches its own bottom-left corner. The blocks are the brand, nav, top bar, stage, queue, transport, sliders and theme row. Their positions are measured, so phones get their own order.
+  - **Old to new.** The old copy breaks into 7px dots along an arc and sinks. The live block gathers out of dots behind it on `cubic-bezier(.4, 0, .3, 1)`, 1.7s per block.
+  - **Droplets.** Each real glass control arrives as liquid-glass droplets: a full-screen WebGL2 canvas with smooth-min merging and a slight spring overshoot. The droplets land on its shape, and only then does the real component fade in. Sliders take a thin capsule and the ThemeToggle takes its whole body. Droplet light follows the theme: moonlight from the lower left at night, sun from the upper right by day.
+  - **Finale.** The PixelDisplay time waits dim, then lights dot by dot from left to right (about 1s). The ambient light behind the cover brightens once. It only brightens; scaling it would spill past a phone's edge and make the browser zoom out.
+- **Skip and fallbacks.** A click or Esc skips to the end state. Reduced motion swaps every block to a 200ms fade with no dots or droplets. The end removes the overlay, writes `musicbot.uiIntroSeen.v31` and deletes `musicbot.uiVersion`.
+- **Retirement.** The legacy stylesheets and this upgrade go away in 3.2.
 
 ### Night ⇄ day
-Switching theme crossfades the whole page from the old theme to the new one over 1000ms on easeOutExpo (`cubic-bezier(.16, 1, .3, 1)`). A view transition snapshots the old theme, so every surface, glow and icon changes together, and the `html.is-theme-fading` class limits the timing to theme switches. The theme switch itself stays out of the crossfade (its own `view-transition-name`, only its live self shown): the old snapshot would otherwise still hold the knob where it started while the live knob springs across, showing two knobs. Browsers without view transitions, and reduced motion, switch instantly.
+Each browser keeps its theme in `musicbot.uiTheme`. The head script applies it before the first paint. Switching crossfades the whole page from the old theme to the new one over 1000ms on easeOutExpo (`cubic-bezier(.16, 1, .3, 1)`), through a view transition limited by `html.is-theme-fading`. The ThemeToggle keeps out of the crossfade under its own `view-transition-name`. Without that, the old snapshot would show a second knob. `Lumen.setTheme` turns the design system's light at the same moment: moon `#8f8cff` at night, sun `#ffa50f` by day. The browser's `theme-color` follows: `#08090b` at night, `#e8e6e1` by day. Browsers without view transitions, and reduced motion, switch instantly.
 
 ### Look
-- **Source of the light and motion.** The look is not approximated in CSS. `lumen.css` is the design system's own component stylesheet (`components/bundle.css`). `lumen.js` is a React-free port of its engines from `components/bundle.js`:
-  - the ten glass layers (halo, three glows, lens, face, saber haze and bloom, white-hot rim, inner rim)
-  - the Liquid Glass edge lens (squircle bezel, IOR 1.5, R/G/B dispersion; Chromium only, frosted elsewhere)
-  - the fingertip light
-  - the knob spring (320/24) and the softer rim spring (110/13), so the light arc follows half a beat late and always turns counter-clockwise
-  - stretch with speed (up to 17%) and lift while held
-- **What uses it.**
-  - Buttons are GlassButtons; the play button is the lit one.
-  - Every settings switch and the night/day toggle are Lumen Switches; you can drag them, and they flip past halfway.
-  - Progress and volume are GlassSliders drawn under the native ranges.
-  - Fields are TextFields that draw their light around the edge on focus.
-  - The nav and the 2.0/3.0 switch use the gliding glass pill.
-  - Toasts are Lumen toasts at the top: they grow out of a small capsule, can be swiped up, and stack.
-  - The phone queue drawer follows the Sheet rules: one spring, dragged by the finger, closes past 30% of its travel (distance + speed × 0.12s), and the backdrop dims with it.
-- **Light is scarce.** Surfaces are glass: a `glass-top` → `glass-bottom` gradient with a top bevel, an inner hairline and a soft drop. The play button is the only lit element, with a white-hot ring 4px off the glass and a rim-coloured glow (moon `#8f8cff` at night, sun `#ffa50f` by day). While playback is paused, it glows in the danger red (`--danger-ink`, the light of 刪除清單) instead, so a stopped player is obvious. Other glass buttons light their rim only on hover.
-- **Ambient light:** one rim-coloured radial glow sits behind the cover. It replaces 2.0's blurred cover tint, and the bar ambient is off.
-- **Wells:** fields, switches, rails and the version switch are sunken (`surface-sunken` plus `shadow-well`). A focused field draws the rim light around its edge, with a 1px focus line.
-- **Fills:** progress and volume fill with a short light-saber in the rim colour with a hot core, and their thumbs are glass beads.
-- **Pixel icons:** every svg marked `data-px` is swapped by app.js for an 11×11 dot-matrix glyph. Each dot covers 78% of its cell with 28% rounding, and the moon's dark side uses dim dots. No stroked icons appear in 3.0.
-- **Type:**
-  - Instrument Sans is used for the interface, falling back to the CJK system faces for Chinese.
-  - Doto is used only for numerals and short Latin: the stage clock and the 2.0／3.0 labels.
-  - Geist Mono is used for times, counts and logs.
-  - All three are self-hosted woff2 under the OFL; the licences sit next to them.
-- **Colour roles:** the 2.0 token names stay the same but point at Lumen tokens. Candy pink is gone. Selection, playing and focus use `accent-ink` for text and the rim colour for fills. `danger` means errors only.
+- **Light is scarce.** The play button is the only lit control. Other glass lights its rim only on hover. Slider fills and the toggle's lit dot use the rim colour.
+- **Ambient light:** 3.0's one rim-coloured radial glow sits behind the cover. There is no grid or patterned background.
+- **Panels:** the sidebar, stage, queue and player bar stay separate panels.
+- **Pixel icons:** every svg marked `data-px` is swapped for an 11×11 dot-matrix glyph. The design system's PixelIcon set (26 names) covers play, pause and volume. Shuffle, repeat, prev, next and stop are 9×9 glyphs in the same dot style, drawn for this app because the system has none.
+- **Type:** Instrument Sans for the interface, falling back to the CJK system faces. Doto only for numerals and short Latin: the clock, the 3.1 tag and the volume level. Geist Mono for times, counts and logs. All three are self-hosted woff2 under the OFL.
+- **Version tag:** the sidebar shows a quiet, unclickable 3.1 in Doto next to the ThemeToggle.
 
 ### Phones (≤860px)
-- **Home:** the player is the home page, showing the cover, title, progress and the five transport buttons.
+- **Home:** the player is the home page, showing the cover, title, PixelDisplay clock, progress and the transport buttons.
 - **Queue:** the queue is a glass drawer whose heading peeks above a floating glass tab bar. Tapping the heading or grabber opens it. A pull down, a tap on the dimmed area, Esc or the back button closes it.
 - **Other pages:** other pages show a slim glass mini player above the tab bar, and tapping it goes home.
-- **Version switch:** the 2.0／3.0 switch and the night or day toggle live in the top strip.
+- **Top strip:** the brand, the 3.1 tag and the ThemeToggle sit in the top strip.

@@ -1,0 +1,226 @@
+/* 糖音機 3.1: the Lumen Liquid Glass layer.
+   Sits on top of styles.css (the layout skeleton) and styles-v3.css (the 3.0 skin, still the base of 3.1).
+   The controls lumen-bridge.js hands to the design system's real WebGL glass get their hosts laid out here; their
+   native twins are hidden with display: none, which the glass engine skips, so they never show in its refraction. */
+
+html.lumen-bridge .lumen-twin { display: none !important; }
+/* the 3.0 skin's faux-glass variables share names with the liquid-glass engine's own (it reads --glass-tint to tint the
+   glass and pick its text tone); inside the real glass they must not leak in */
+[data-glass-host] { --glass-tint: initial; --glass-blur: initial; --glass-top: initial; --glass-bottom: initial; --glass-bevel: initial; --glass-face: initial; --glass-edge: initial; --glass-rim: initial; }
+.lumen-host { display: inline-flex; align-items: center; min-width: 0; }
+
+/* ---------- sidebar: version tag and the night / day ThemeToggle ---------- */
+[data-ui="3"] .sidebar-prefs { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding: 16px 8px 0; }
+.ui-version-tag {
+  display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 8px;
+  color: var(--lumen-ink-muted, var(--ink-muted)); background: var(--surface-sunken); box-shadow: var(--shadow-well);
+  font: 800 15px/1 var(--font-display); letter-spacing: .04em; font-variant-numeric: tabular-nums;
+}
+.lumen-host-theme { margin-left: auto; }
+[data-ui="3"] .app-shell.is-sidebar-rail .sidebar-prefs { flex-direction: column; padding: 12px 0 0; }
+[data-ui="3"] .app-shell.is-sidebar-rail .lumen-host-theme { margin-left: 0; }
+
+/* ---------- top bar: the guild picker ---------- */
+.lumen-host-guild { flex: 0 1 260px; }
+.lumen-host-guild > div { width: 100%; gap: 0; }
+/* the select keeps its accessible name (the label stays for screen readers); shown, it would push the top bar taller */
+.lumen-host-guild [data-slot="select-label"],
+.lumen-host-progress > div > div:first-child,
+.lumen-host-volume > div > div:first-child > label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.lumen-host-guild [data-glass-host] { height: 44px; }
+
+/* ---------- player bar: transport ---------- */
+/* the tinted material is a solid capsule: the one lit control on screen, ink on the page's own surface */
+.lumen-host .ink { background: var(--lumen-ink, #ecebf2); color: var(--lumen-surface, #101114); }
+[data-ui="3"] .transport-actions { gap: 10px; }
+.lumen-glyph { display: block; }
+.lumen-toggle-btn { position: relative; }
+.lumen-toggle-btn.is-on { color: var(--lumen-rim, var(--rim)); }
+/* a lit toggle carries one dot under its glyph; repeat-one shows a small 1 instead */
+.lumen-toggle-btn.is-on:not(.is-one)::after {
+  content: ""; position: absolute; left: 50%; bottom: 5px; width: 4px; height: 4px; margin-left: -2px; border-radius: 1px;
+  background: currentColor; pointer-events: none;
+}
+.lumen-badge {
+  position: absolute; right: 6px; top: 5px; min-width: 13px; height: 13px; padding: 0 2px; border-radius: 4px;
+  font: 800 10px/13px var(--font-display); text-align: center; color: var(--lumen-on-rim, #12111a); background: var(--lumen-rim, var(--rim));
+  pointer-events: none;
+}
+
+/* ---------- player bar: progress and volume ---------- */
+.lumen-host-progress { flex: 1 1 auto; min-width: 120px; }
+.lumen-host-progress > div { width: 100%; max-width: none; gap: 0; }
+/* volume reads speaker, track, then the level in Doto on the right */
+.lumen-host-volume { width: 196px; }
+.lumen-host-volume > div { width: 100%; max-width: none; flex-direction: row-reverse; align-items: center; gap: 8px; }
+.lumen-host-volume > div > div:first-child { flex: none; min-width: 3ch; padding: 0; justify-content: flex-end; }
+.lumen-host-volume > div > div:first-child > span { font: 700 15px/1 var(--font-display); color: var(--lumen-ink-muted, var(--ink-muted)); }
+.lumen-host-volume > div > div:last-child { flex: 1 1 auto; gap: 8px; }
+.lumen-host.is-disabled { pointer-events: none; opacity: .4; }
+
+/* the phone mini player (every page but home) keeps play and next; the layout picks buttons by their native twins,
+   so the glass beside each twin follows the same rule. Progress becomes 3.0's 2px line along the card's bottom edge:
+   the twin's own rail shows there instead of the glass slider. */
+@media (max-width: 860px) {
+  [data-ui="3"] .app-shell:not([data-page="dashboard"]) :is(.transport-shuffle, .transport-prev, .transport-repeat) + .lumen-host,
+  [data-ui="3"] .app-shell:not([data-page="dashboard"]) .lumen-host-progress { display: none; }
+  html.lumen-bridge .app-shell:not([data-page="dashboard"]) #progress-track.lumen-twin { display: block !important; }
+}
+
+/* ---------- stage: the one big dot-matrix number on screen ---------- */
+.lumen-host-clock { vertical-align: middle; }
+html.lumen-bridge .np-clock { display: flex; align-items: center; justify-content: center; gap: 12px; }
+
+/* ---------- the 3.1 upgrade (lumen-upgrade.js) ----------
+   A browser that has not seen 3.1 yet keeps the app hidden until the overlay that still shows its old look is up
+   (a failsafe brings it back if that never happens). While the notice is open the live page stays rendered under the
+   overlay: the notice's glass refracts it and reads its tone from it (with nothing behind, the glass turns flat and
+   picks dark text). During the run each
+   block waits hidden, then gathers out of dots behind the old one along an arc from the bottom-left corner. */
+@property --upg-p { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+html[data-upgrade-from]:not(.is-upgrading) .app-shell { visibility: hidden; animation: upgrade-failsafe 1ms 5s forwards; }
+@keyframes upgrade-failsafe { to { visibility: visible; } }
+html.upg-run [data-upg-wait], html.upg-run [data-upg-glass] { visibility: hidden !important; }
+/* the phone tab bar floats above the overlay (z-index 40 over 35): while the notice is up it waits with the rest.
+   Only while the overlay is really up (is-upgrading), so a script that dies early cannot leave the bar hidden */
+html.upg-hold.is-upgrading .lumen-host-nav { visibility: hidden !important; }
+.upg-in {
+  --upg-dot: radial-gradient(circle, #000 2.3px, transparent 2.9px);
+  animation: upg-wave var(--upg-dur, 1.7s) cubic-bezier(.4, 0, .3, 1) both, upg-settle var(--upg-dur, 1.7s) cubic-bezier(.22, 1, .36, 1) both;
+  transform-origin: 0% 100%;
+  -webkit-mask-image: radial-gradient(circle farthest-corner at 0% 100%, #000 calc(var(--upg-p) - 46%), transparent calc(var(--upg-p) - 45%)), var(--upg-dot), radial-gradient(circle farthest-corner at 0% 100%, transparent calc(var(--upg-p) - 46%), #000 calc(var(--upg-p) - 46%), #000 calc(var(--upg-p) - 24%), transparent calc(var(--upg-p) - 24%));
+  mask-image: radial-gradient(circle farthest-corner at 0% 100%, #000 calc(var(--upg-p) - 46%), transparent calc(var(--upg-p) - 45%)), var(--upg-dot), radial-gradient(circle farthest-corner at 0% 100%, transparent calc(var(--upg-p) - 46%), #000 calc(var(--upg-p) - 46%), #000 calc(var(--upg-p) - 24%), transparent calc(var(--upg-p) - 24%));
+  -webkit-mask-size: 100% 100%, 7px 7px, 100% 100%; mask-size: 100% 100%, 7px 7px, 100% 100%;
+  -webkit-mask-repeat: no-repeat, repeat, no-repeat; mask-repeat: no-repeat, repeat, no-repeat;
+  -webkit-mask-composite: source-over, source-in; mask-composite: add, intersect;
+}
+/* translate and scale compose with a block's own transform (the phone tab bar is centred with one) */
+@keyframes upg-settle { 0%, 20% { translate: 0 8px; scale: .975; } 100% { translate: none; scale: none; } }
+@keyframes upg-wave { from { --upg-p: 0%; } to { --upg-p: 150%; } }
+.upg-fade { animation: upg-fade .2s ease-out both; }
+@keyframes upg-fade { from { opacity: 0; } }
+#upg-drops { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 45; }
+/* finale: the clock waits dim, then lights dot by dot on the delays lumen-upgrade.js gives each dot */
+html.upg-run .lumen-host-clock .lumen-pd-dot { transition: fill .26s ease-out !important; transition-delay: var(--dd, 0ms) !important; }
+html.upg-run:not(.upg-finale) .lumen-host-clock .lumen-pd-dot.is-on { fill: var(--lumen-pixel-off, rgba(255, 255, 255, .13)) !important; }
+html.upg-run .lumen-host-clock .lumen-pd { transition: filter .5s ease-out 1s; }
+html.upg-run:not(.upg-finale) .lumen-host-clock .lumen-pd { filter: none; }
+html.upg-instant .lumen-host-clock .lumen-pd-dot, html.upg-instant .lumen-host-clock .lumen-pd { transition: none !important; }
+html.upg-finale:not(.upg-instant) .main > .ambient { animation: upg-swell 1.8s cubic-bezier(.22, 1, .36, 1) both; }
+/* light only, no scale: a scaled backdrop spills past a phone's screen edge and the browser zooms the page out to fit it */
+@keyframes upg-swell { 0%, 100% { filter: none; } 30% { filter: brightness(1.8) saturate(1.25); } }
+/* the notice */
+.upg-notice-meme { display: block; width: 88px; height: 88px; border-radius: 20px; object-fit: cover; }
+
+/* ======================================================================================================
+   Every other surface wears the real glass too (lumen-bridge.js scan()); none of 3.0's CSS-imitated glass is left.
+   ====================================================================================================== */
+/* a twin the page hides hides its glass too (app.js sets hidden, public mode drops local-only controls) */
+html.lumen-bridge .lumen-twin[hidden] + .lumen-host,
+html[data-mode="public"] [data-local-only] + .lumen-host { display: none !important; }
+
+/* ---------- buttons: GlassButton ---------- */
+.lumen-btn-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.lumen-btn-label .i { width: 16px; height: 16px; flex: none; }
+.lumen-host .lumen-danger { color: var(--danger-ink); }
+.lumen-host .lumen-icon-btn { padding: 0; aspect-ratio: 1; justify-content: center; }
+.lumen-host .lumen-icon-btn .lumen-btn-label .visually-hidden { position: absolute; }
+.lumen-host-button.is-busy { pointer-events: none; }
+
+/* ---------- switches and checkboxes: the native row text stays the label; the component's own label is kept for
+   screen readers only (the row already reads it once on screen) ---------- */
+.lumen-host-switch label, .lumen-host-switch [data-slot="switch-label"],
+.lumen-host-check label, .lumen-host-check [data-slot="checkbox-label"] {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* ---------- glass behind a box: a GlassCard laid under the box's own content ---------- */
+/* zero specificity for position: a box the page already places (a fixed banner) keeps its place, and a modal
+   dialog keeps the browser's centring */
+:where(.lumen-backdropped:not(dialog)) { position: relative; }
+.lumen-backdropped {
+  isolation: isolate;
+  background: transparent !important; box-shadow: none !important; border-color: transparent !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+.lumen-host.lumen-backdrop { position: absolute; inset: 0; z-index: 0; display: block; pointer-events: none; border-radius: inherit; }
+.lumen-backdrop > .lumen-backdrop-card { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border-radius: inherit; }
+/* zero specificity: a child the page already positions (the search glyph, a dialog's close button) keeps its place */
+:where(.lumen-backdropped) > :where(:not(.lumen-backdrop)) { position: relative; z-index: 1; }
+:where(.lumen-backdropped) > .i { z-index: 2; }
+
+/* fields: the glass is the field; the input itself is clear */
+.lumen-field { display: block; flex: 1 1 auto; min-width: 0; border-radius: 999px; }
+.setting-control .lumen-field { max-width: 320px; }
+.lumen-backdropped-field { border-radius: 999px; }
+.lumen-backdropped-field > input,
+.lumen-backdropped-field > input:is(:hover, :focus) { width: 100%; background: transparent !important; box-shadow: none !important; border: 0; border-radius: 999px; }
+.lumen-backdropped-field:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lumen-backdropped-field > input:focus-visible { outline: none; }
+.lumen-backdropped-field.select-field > select { background-color: transparent !important; box-shadow: none !important; border-radius: 999px; }
+
+/* dialogs, the reconnect card and the offline banner. The bundle's Tailwind preflight zeroes every margin, which
+   takes the browser's centring away from a modal dialog: give it back */
+html.lumen-bridge dialog:modal { margin: auto; }
+.lumen-backdropped-card { overflow: visible; }
+.playlist-dialog.lumen-backdropped-card, .reconnect-card.lumen-backdropped-card { border-radius: 30px; }
+/* left: 50% leaves a shrink-to-fit box only half the screen, and on a phone the line broke into three under a pill */
+.offline-banner.lumen-backdropped-card { width: max-content; border-radius: 999px; }
+
+/* ---------- the page nav: GlassTabs ---------- */
+.lumen-host-nav { display: block; width: 100%; }
+.lumen-host-nav .lumen-nav { display: flex; flex-direction: column; align-items: stretch; width: 100%; gap: 2px; padding: 4px; border-radius: 18px; }
+.lumen-host-nav .lumen-nav [role="radio"] { justify-content: flex-start; height: 44px; padding: 0 14px; border-radius: 14px; font-size: 14px; }
+.lumen-host-nav .lumen-nav [data-glass-highlight] { border-radius: 14px; }
+.lumen-nav-item { display: inline-flex; align-items: center; gap: 12px; }
+.lumen-nav-item .i, .lumen-nav-item .i.px { width: 20px; height: 20px; }
+/* the rail: icons only */
+.app-shell.is-sidebar-rail .lumen-host-nav .lumen-nav [role="radio"] { justify-content: center; padding: 0; }
+.app-shell.is-sidebar-rail .lumen-nav-item > :not(svg) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* ---------- toasts: GlassToaster ---------- */
+.lumen-toaster { position: fixed; z-index: 70; pointer-events: none; }
+.lumen-toaster [data-slot="toast-list"] > * { pointer-events: auto; }
+.lumen-toast-row { display: inline-flex; align-items: center; gap: 10px; }
+.lumen-toast-meme { width: 30px; height: 30px; flex: none; margin-left: -6px; border-radius: 50%; object-fit: cover; }
+
+/* ---------- surfaces the 3.0 skin glazed with CSS: flat now ---------- */
+[data-ui="3"] .player-bar { background: var(--surface); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+[data-ui="3"] .brand-mark { background: var(--surface-sunken); box-shadow: var(--shadow-well); }
+[data-ui="3"] .meme-art-label { background: var(--surface-sunken); box-shadow: none; }
+[data-ui="3"] #queue-list .queue-item.is-dragging { background: var(--surface-raised, var(--surface)); box-shadow: var(--float-shadow); }
+[data-ui="3"] .toast { box-shadow: var(--float-shadow); -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--surface); }
+
+@media (max-width: 860px) {
+  /* the floating tab bar is the GlassTabs itself */
+  .lumen-host-nav {
+    position: fixed; left: 50%; bottom: calc(var(--tabbar-gap) + env(safe-area-inset-bottom)); z-index: 40;
+    width: max-content; max-width: calc(100vw - 24px); transform: translateX(-50%);
+  }
+  .lumen-host-nav .lumen-nav { flex-direction: row; height: var(--tabbar-h); padding: 5px; gap: 0; border-radius: 28px; }
+  .lumen-host-nav .lumen-nav [role="radio"] { flex-direction: column; justify-content: center; min-width: 64px; height: 100%; padding: 0 10px; border-radius: 23px; font-size: 11px; }
+  .lumen-host-nav .lumen-nav [data-glass-highlight] { border-radius: 23px; }
+  .lumen-nav-item { flex-direction: column; gap: 2px; }
+  .lumen-nav-item .i, .lumen-nav-item .i.px { width: 22px; height: 22px; }
+  .lumen-nav-item > span:not(.visually-hidden) { display: block; }
+
+  /* the drawer is a plain surface: one big sheet, not glass */
+  [data-ui="3"] .queue-panel { background: var(--surface); box-shadow: 0 -18px 40px -18px rgba(0, 0, 0, .55); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  /* home transport floats on the page; elsewhere the mini player sits on its own glass card */
+  [data-ui="3"] .player-bar, [data-ui="3"] .app-shell:not([data-page="dashboard"]) .player-bar { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .player-bar:not(.is-floating-glass) > .lumen-backdrop { display: none; }
+  .player-bar.is-floating-glass > .lumen-backdrop, .player-bar.is-floating-glass > .lumen-backdrop > .lumen-backdrop-card { border-radius: 20px; }
+}
+@media (min-width: 861px) {
+  .player-bar > .lumen-backdrop { display: none; }
+}
+
+/* the phone tab bar's glass card (bridgeNav): only the floating bar wears it */
+.lumen-nav-tabs { display: block; }
+@media (min-width: 861px) { .lumen-host-nav > .lumen-backdrop { display: none; } }
+@media (max-width: 860px) {
+  .lumen-host-nav, .lumen-host-nav > .lumen-backdrop, .lumen-host-nav > .lumen-backdrop > .lumen-backdrop-card { border-radius: 28px; }
+  .lumen-host-nav .lumen-nav { background: transparent; }
+}

@@ -105,15 +105,24 @@ function pixelIconMarkup(name) {
     + (groups.b ? `<g class="px-b">${groups.b}</g>` : "");
 }
 
+// the line drawings each svg[data-px] had before its dot glyph replaced it; data-px-src indexes this list, so a clone
+// of the page (the 3.1 upgrade overlay) can put the 2.0 icons back
+const PIXEL_ICON_SOURCES = [];
+globalThis.MusicBotPixelSources = PIXEL_ICON_SOURCES;
+
 // swaps every svg[data-px] under root for its dot-matrix glyph, once
 function applyPixelIcons(root = document) {
-  if (uiVersion() !== "3" || typeof root?.querySelectorAll !== "function") return;
+  if (typeof root?.querySelectorAll !== "function") return;
   const svgs = [...root.querySelectorAll("svg[data-px]")];
   if (root.matches?.("svg[data-px]")) svgs.push(root);
   svgs.forEach(svg => {
     if (svg.dataset?.pxDone) return;
     const markup = pixelIconMarkup(svg.dataset?.px);
     if (!markup) return;
+    if (svg.dataset) {
+      svg.dataset.pxSrc = String(PIXEL_ICON_SOURCES.length);
+      PIXEL_ICON_SOURCES.push({ html: svg.innerHTML, viewBox: svg.getAttribute?.("viewBox") || "0 0 24 24" });
+    }
     svg.innerHTML = markup;
     svg.setAttribute?.("viewBox", "0 0 11 11");
     svg.classList?.add?.("px");
@@ -165,7 +174,7 @@ function setProgressVisual(seconds, total) {
   if (clock && "textContent" in clock) clock.textContent = formatTime(seconds);
   const clockTotal = $("#np-clock-total");
   if (clockTotal && "textContent" in clockTotal) clockTotal.textContent = `/ ${formatTime(total)}`;
-  globalThis.LumenLite?.syncRange?.($("#progress-range"));
+  globalThis.LumenBridge?.sync?.($("#progress-range"));
   // the range's value is raw seconds; screen readers hear the same "1:23 / 3:45" the time labels show
   const range = $("#progress-range");
   const spoken = total > 0 ? `${formatTime(seconds)} / ${formatTime(total)}` : "尚未播放";
@@ -245,13 +254,13 @@ function formatTime(value) {
 
 function lumen() {
   const L = globalThis.LumenLite;
-  return uiVersion() === "3" && L?.active?.() ? L : null;
+  return L?.active?.() ? L : null;
 }
 
 function toast(message, type = "info", meme = type === "error" ? "gugugaga" : "") {
-  // 3.0: a Lumen glass capsule blown up at the top of the screen; swipe it up to dismiss
-  const L = lumen();
-  if (L) { L.toast(message, { error: type === "error", meme, duration: 3600 }); return; }
+  // 3.1: the design system's GlassToaster at the top of the screen (lumen-bridge.js); the plain toast is the fallback
+  const bridge = globalThis.LumenBridge;
+  if (bridge?.toast) { bridge.toast(message, { type, meme, duration: 3600 }); return; }
   const node = document.createElement("div");
   node.className = `toast${type === "error" ? " is-error" : ""}${meme ? " has-meme" : ""}`;
   node.textContent = message;
@@ -278,8 +287,8 @@ function dismissToast(node) {
 
 // stays up until the returned dismiss runs, for requests that may take a while
 function pendingToast(message) {
-  const L = lumen();
-  if (L) return L.toast(message, { spinner: true, duration: Infinity });
+  const bridge = globalThis.LumenBridge;
+  if (bridge?.pending) return bridge.pending(message);
   const node = document.createElement("div");
   node.className = "toast is-pending";
   node.setAttribute?.("role", "status");
@@ -379,15 +388,9 @@ function isPublicMode() {
   return document.documentElement?.dataset?.mode === "public";
 }
 
-// ---------- Interface version (2.0 / 3.0) and the 3.0 night / day theme ----------
-// each browser keeps its own choice; the inline script in index.html applies it before the first paint
-const UI_VERSION_KEY = "musicbot.uiVersion";
+// ---------- 3.1: one interface for everyone, with a night / day theme ----------
+// each browser keeps its own theme; the inline script in index.html applies it before the first paint
 const UI_THEME_KEY = "musicbot.uiTheme";
-const UI_INTRO_KEY = "musicbot.uiIntroDismissed";
-// set by 2.0 right before it reloads into 3.0; read once by the head script and playUiWelcome()
-const UI_WELCOME_KEY = "musicbot.uiWelcome";
-// the same for 3.0 → 2.0: 2.0 then plays playUiOldie() once
-const UI_OLDIE_KEY = "musicbot.uiOldie";
 
 function readPreference(key) {
   try { return globalThis.localStorage?.getItem?.(key) ?? null; } catch { return null; }
@@ -397,232 +400,8 @@ function writePreference(key, value) {
   try { globalThis.localStorage?.setItem?.(key, value); return true; } catch { return false; }
 }
 
-function uiVersion() {
-  return document.documentElement?.dataset?.ui === "3" ? "3" : "2";
-}
-
 function uiTheme() {
   return document.documentElement?.dataset?.theme === "light" ? "light" : "dark";
-}
-
-// a fresh page is simpler and safer than restyling a live one: the shells differ on phones
-function setUiVersion(version) {
-  const next = version === "3" ? "3" : "2";
-  writePreference(UI_VERSION_KEY, next);
-  if (next === uiVersion()) return;
-  // the next page plays its arrival once: the 3.0 welcome, or 2.0 teasing whoever went back to it
-  try { globalThis.sessionStorage?.setItem?.(next === "3" ? UI_WELCOME_KEY : UI_OLDIE_KEY, "1"); } catch { /* no arrival then */ }
-  const reload = () => globalThis.location?.reload?.();
-  if (prefersReducedMotion()) { reload(); return; }
-  // the old look blurs back and sinks into the dark the next one starts from, so the reload never flashes
-  const root = document.documentElement;
-  const leave = () => {
-    root?.style?.setProperty?.("--ui-leave-bg", next === "2" ? "#050506" : readPreference(UI_THEME_KEY) === "light" ? "#e3e1dc" : "#08090b");
-    root?.classList?.add?.("is-ui-leaving");
-  };
-  // 3.0 first lets the glass slide over to the chosen version
-  let slide = 0;
-  const options = $(".ui-version-options");
-  if (lumen() && options?._lgPill) {
-    $$("[data-ui-version]").forEach(button => button.classList?.toggle?.("is-active", button.dataset.uiVersion === next));
-    lumen().syncPill(options);
-    slide = 260;
-  }
-  if (slide) setTimeout(leave, slide);
-  else leave();
-  setTimeout(reload, slide + 320);
-}
-
-function prefersReducedMotion() {
-  return !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-}
-
-/* ---------- 3.0 welcome (2.0 → 3.0) ----------
-   A light-saber beam draws out from the centre and condenses into a lit glass capsule; inside it a dot-matrix "3.0"
-   boots up left to right while the rim light runs once around counter-clockwise and comes to rest at its light source.
-   Then the stage dissolves and the panels rise in one after another. Any click or key skips straight to the end. */
-const WELCOME_MARK = [
-  ".###.....###.",
-  "#...#...#...#",
-  "....#...#...#",
-  "..##....#...#",
-  "....#...#...#",
-  "#...#...#...#",
-  ".###..#..###.",
-];
-
-function welcomeMarkMarkup() {
-  const cols = WELCOME_MARK[0].length + 2, rows = WELCOME_MARK.length + 2;
-  const off = [], on = [];
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      const at = `x="${x + .11}" y="${y + .11}" width=".78" height=".78" rx=".22"`;
-      // the dim display wakes up from the middle outwards
-      const dist = Math.hypot(x - (cols - 1) / 2, (y - (rows - 1) / 2) * 1.4);
-      off.push(`<rect class="w-off" ${at} style="--d:${Math.round(280 + dist * 26)}ms"/>`);
-      if (WELCOME_MARK[y - 1]?.[x - 1] !== "#") continue;
-      // lit dots sweep in left to right, each flying in from a little scatter and flashing white-hot as it lands
-      const angle = Math.random() * Math.PI * 2, reach = 0.8 + Math.random() * 0.9;
-      const delay = Math.round(560 + x * 40 + y * 8 + Math.random() * 40);
-      on.push(`<rect class="w-on" ${at} style="--d:${delay}ms;--sx:${(Math.cos(angle) * reach).toFixed(2)}px;--sy:${(Math.sin(angle) * reach).toFixed(2)}px"/>`);
-    }
-  }
-  return `<svg class="v3-welcome-mark" viewBox="0 0 ${cols} ${rows}" aria-hidden="true">${off.join("")}${on.join("")}</svg>`;
-}
-
-function playUiWelcome() {
-  const root = document.documentElement;
-  if (root?.dataset?.uiWelcome !== "1") return;
-  try { globalThis.sessionStorage?.removeItem?.(UI_WELCOME_KEY); } catch { /* already gone */ }
-  const L = lumen();
-  const reduce = prefersReducedMotion();
-  const overlay = document.createElement("div");
-  overlay.className = "v3-welcome" + (reduce ? " is-reduced" : "");
-  overlay.setAttribute("role", "status");
-  overlay.innerHTML = `
-    <span class="v3-welcome-ambient" aria-hidden="true"></span>
-    <div class="v3-welcome-stage" aria-hidden="true">
-      <div class="v3-welcome-core">
-        <span class="v3-welcome-beam"></span>
-        <div class="v3-welcome-badge lg-glass">${welcomeMarkMarkup()}</div>
-      </div>
-      <p class="v3-welcome-title">歡迎來到 <span>3.0</span></p>
-      <p class="v3-welcome-sub">Lumen Glass · 光與玻璃</p>
-    </div>
-    <span class="visually-hidden">已切換到 3.0 介面</span>`;
-  const badge = overlay.querySelector(".v3-welcome-badge");
-  if (L?.layerSpans) badge.prepend(L.layerSpans());
-  document.body.appendChild(overlay);
-  if (L?.attachLens) L.attachLens(badge);
-
-  const timers = [];
-  let finished = false, spinFrame = 0;
-  const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-
-  // the capsule forms out of the beam on the knob spring: flat and wide first, then it pops round with a small overshoot
-  const pop = L?.createSpring?.(p => {
-    badge.style.transform = `scale(${(.5 + .5 * p).toFixed(4)}, ${(.12 + .88 * p).toFixed(4)})`;
-    badge.style.opacity = Math.min(1, p * 2.5).toFixed(3);
-  }, 0.001, 300, 20);
-  if (pop) { pop.jump(0); later(() => pop.to(1), reduce ? 0 : 360); }
-  else badge.style.opacity = "1";
-
-  // the rim light runs one full turn counter-clockwise and comes to rest where the theme's light comes from
-  const rest = root.dataset.theme === "light" ? 20 : 200;
-  const spinFrom = performance.now() + 440, spinFor = 1500;
-  const spin = now => {
-    const t = Math.min(1, Math.max(0, (now - spinFrom) / spinFor));
-    const eased = t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-    badge.style.setProperty("--lg-angle", `${(rest + 360 * (1 - eased)).toFixed(2)}deg`);
-    spinFrame = t < 1 && !finished ? requestAnimationFrame(spin) : 0;
-  };
-  if (reduce) badge.style.setProperty("--lg-angle", `${rest}deg`);
-  else spinFrame = requestAnimationFrame(spin);
-
-  const shell = $("#app-shell");
-  function finish(fast = false) {
-    if (finished) return;
-    finished = true;
-    timers.forEach(clearTimeout);
-    cancelAnimationFrame(spinFrame);
-    globalThis.removeEventListener?.("keydown", skip, true);
-    overlay.removeEventListener("pointerdown", skip);
-    overlay.classList.add("is-leaving");
-    if (fast) overlay.classList.add("is-fast");
-    delete root.dataset.uiWelcome;
-    shell?.classList.add("is-welcome-rise");
-    setTimeout(() => {
-      overlay.remove();
-      pop?.stop?.();
-      shell?.classList.remove("is-welcome-rise");
-    }, fast ? 760 : 1100);
-  }
-  function skip(event) {
-    if (event.type === "keydown" && ["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
-    event.preventDefault?.();
-    finish(true);
-  }
-  globalThis.addEventListener?.("keydown", skip, true);
-  overlay.addEventListener("pointerdown", skip);
-  later(() => finish(), reduce ? 1300 : 2300);
-}
-
-/* ---------- 2.0 arrival (3.0 → 2.0 only) ----------
-   An old CRT clicks on, a VHS "◀◀ REWIND" winds 3.0 back down to 2.0, then the penguin pops up flapping and laughs at
-   whoever went back. The set switches off like an old TV to reveal 2.0. Any click or key skips to the end. */
-function playUiOldie() {
-  const root = document.documentElement;
-  if (root?.dataset?.uiOldie !== "1") return;
-  try { globalThis.sessionStorage?.removeItem?.(UI_OLDIE_KEY); } catch { /* already gone */ }
-  const reduce = prefersReducedMotion();
-  const overlay = document.createElement("div");
-  overlay.className = "ui-oldie" + (reduce ? " is-reduced" : "");
-  overlay.setAttribute("role", "status");
-  overlay.innerHTML = `
-    <div class="ui-oldie-screen" aria-hidden="true">
-      <span class="ui-oldie-osd"><span class="ui-oldie-osd-icon">◀◀</span> <span class="ui-oldie-osd-label">REWIND</span></span>
-      <span class="ui-oldie-stamp">1999 12 31&nbsp;&nbsp;PM 11:59</span>
-      <div class="ui-oldie-body">
-        <p class="ui-oldie-version"><span class="ui-oldie-digits">3.0</span></p>
-        <figure class="ui-oldie-mascot">
-          <img src="/assets/meme-arms.webp" alt="" width="152" height="152" decoding="async">
-          <figcaption class="ui-oldie-bubble">你個過時老人，<br>還在用舊版，<span class="ui-oldie-haha"><span>哈</span><span>哈</span><span>！</span></span></figcaption>
-        </figure>
-      </div>
-      <span class="ui-oldie-tracking"></span>
-      <span class="ui-oldie-scanlines"></span>
-    </div>
-    <span class="visually-hidden">已切換回 2.0 介面。你個過時老人，還在用舊版，哈哈！</span>`;
-  document.body.appendChild(overlay);
-
-  const timers = [];
-  let finished = false;
-  const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-  const digits = overlay.querySelector(".ui-oldie-digits");
-  const label = overlay.querySelector(".ui-oldie-osd-label");
-  const icon = overlay.querySelector(".ui-oldie-osd-icon");
-  const landed = () => {
-    digits.textContent = "2.0";
-    overlay.classList.add("is-landed");
-    label.textContent = "PLAY";
-    icon.textContent = "▶";
-  };
-  if (reduce) landed();
-  else {
-    // 3.0 → 2.9 → … → 2.0, fast at first and dragging at the end like a tape running out
-    let at = 380;
-    for (let step = 1; step <= 10; step++) {
-      at += 30 + step * step * 1.6;
-      const value = (30 - step) / 10;
-      later(step === 10 ? landed : () => { digits.textContent = value.toFixed(1); }, at);
-    }
-  }
-
-  const shell = $("#app-shell");
-  function finish(fast = false) {
-    if (finished) return;
-    finished = true;
-    timers.forEach(clearTimeout);
-    globalThis.removeEventListener?.("keydown", skip, true);
-    overlay.removeEventListener("pointerdown", skip);
-    if (!overlay.classList.contains("is-landed")) landed();
-    overlay.classList.add("is-leaving");
-    if (fast) overlay.classList.add("is-fast");
-    delete root.dataset.uiOldie;
-    shell?.classList.add("is-oldie-reveal");
-    setTimeout(() => {
-      overlay.remove();
-      shell?.classList.remove("is-oldie-reveal");
-    }, fast ? 700 : 1000);
-  }
-  function skip(event) {
-    if (event.type === "keydown" && ["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
-    event.preventDefault?.();
-    finish(true);
-  }
-  globalThis.addEventListener?.("keydown", skip, true);
-  overlay.addEventListener("pointerdown", skip);
-  later(() => finish(), reduce ? 2600 : 3900);
 }
 
 function setUiTheme(theme) {
@@ -636,7 +415,7 @@ function setUiTheme(theme) {
   };
   // night ⇄ day crossfades the whole page from the old theme to the new one on easeOutExpo (styles-v3.css);
   // browsers without view transitions just switch
-  const fade = previous && previous !== next && uiVersion() === "3" && !prefersReducedMotion()
+  const fade = previous && previous !== next && !prefersReducedMotion()
     && typeof document.startViewTransition === "function";
   if (!fade) { apply(); return; }
   root.classList.add("is-theme-fading");
@@ -644,93 +423,32 @@ function setUiTheme(theme) {
   transition.finished.finally(() => root.classList.remove("is-theme-fading"));
 }
 
-// first visit: 2.0 shows, and the intro invites a try of 3.0 until someone picks a version or ticks 不再顯示
-function shouldShowUiIntro() {
-  return uiVersion() === "2" && readPreference(UI_VERSION_KEY) === null && readPreference(UI_INTRO_KEY) !== "1";
-}
-
 function syncUiControls() {
-  const version = uiVersion();
-  $$("[data-ui-version]").forEach(button => {
-    const active = button.dataset.uiVersion === version;
-    button.classList?.toggle?.("is-active", active);
-    button.setAttribute?.("aria-pressed", String(active));
-  });
+  const light = uiTheme() === "light";
   const toggle = $("#ui-theme-toggle");
   if (toggle?.setAttribute) {
-    const light = uiTheme() === "light";
     toggle.checked = light;
     toggle.setAttribute("aria-label", light ? "晝主題：開" : "晝主題：關");
     toggle._lgSwitch?.sync?.();
   }
+  globalThis.LumenBridge?.syncTheme?.(light);
   const meta = $('meta[name="theme-color"]');
-  if (meta?.setAttribute && version === "3") meta.setAttribute("content", uiTheme() === "light" ? "#e8e6e1" : "#08090b");
+  if (meta?.setAttribute) meta.setAttribute("content", light ? "#e8e6e1" : "#08090b");
 }
 
-// 3.0 dresses this page's own controls in Lumen Glass (lumen.js); app.js keeps driving the same elements
-function enhanceLumen(root = document) {
-  const L = lumen();
-  if (!L || typeof root?.querySelectorAll !== "function") return;
-  const find = selector => [...(root.matches?.(selector) ? [root] : []), ...root.querySelectorAll(selector)];
-  // the play button is the one lit thing on screen; every other button is glass that lights on hover and press
-  find("#play-toggle").forEach(button => L.button(button, { lit: true }));
-  find(".button").forEach(button => L.button(button));
-  find("#progress-range").forEach(input => L.range(input, { host: $("#progress-track"), className: "lg-range-progress" }));
-  find("#volume-range").forEach(input => {
-    const wrap = document.createElement("span");
-    wrap.className = "lg-volume-host";
-    input.parentNode.insertBefore(wrap, input);
-    wrap.append(input);
-    L.range(input, { host: wrap, className: "lg-range-volume" });
-  });
-  find("#ui-theme-toggle").forEach(input => {
-    const icon = document.createElement("span");
-    icon.className = "lg-theme-icon";
-    icon.innerHTML = '<svg class="ui-theme-moon" data-px="moon" viewBox="0 0 24 24" aria-hidden="true"></svg><svg class="ui-theme-sun" data-px="sun" viewBox="0 0 24 24" aria-hidden="true"></svg>';
-    L.switchify(input, { icon, className: "lg-theme-switch" });
-    applyPixelIcons(icon);
-  });
-  find("input.switch").forEach(input => L.switchify(input));
-  find(".search-field").forEach(box => L.field(box));
-  find(".setting-control input[type='text'], .setting-control input[type='number'], #playlist-create-name, #queue-new-playlist-name").forEach(input => L.fieldAround(input));
-  find("#main-nav").forEach(nav => L.pill(nav, { items: ".nav-item", active: ".nav-item.is-active", axis: () => (isCompactLayout() ? "x" : "y"), rim: () => (isCompactLayout() ? "dial" : "side"), bar: () => !isCompactLayout(), className: "lg-nav-pill" }));
-  find(".ui-version-options").forEach(group => L.pill(group, { items: ".ui-version-option", active: ".ui-version-option.is-active", className: "lg-version-pill" }));
-}
-
-function closeUiIntro({ tryNew = false } = {}) {
-  const dialog = $("#ui-intro");
-  if ($("#ui-intro-dismiss")?.checked) writePreference(UI_INTRO_KEY, "1");
-  dialog?.close?.();
-  if (tryNew) setUiVersion("3");
-}
-
-function setupUiVersion() {
-  $$("[data-ui-version]").forEach(button => button.addEventListener?.("click", () => setUiVersion(button.dataset.uiVersion)));
+function setupUi() {
   $("#ui-theme-toggle")?.addEventListener?.("change", event => setUiTheme(event.target.checked ? "light" : "dark"));
-  $("#ui-intro-try")?.addEventListener?.("click", () => closeUiIntro({ tryNew: true }));
-  $("#ui-intro-stay")?.addEventListener?.("click", () => closeUiIntro());
-  // Esc closes it like 先用 2.0, still honouring the checkbox
-  $("#ui-intro")?.addEventListener?.("cancel", () => { if ($("#ui-intro-dismiss")?.checked) writePreference(UI_INTRO_KEY, "1"); });
   syncUiControls();
-  if (uiVersion() === "3") {
-    applyPixelIcons();
-    enhanceLumen();
-    playUiWelcome();
-    // the sticky top bar only covers the page once it scrolls; at the top it sits under it so glows are not cut off
-    const main = $("#main");
-    main?.addEventListener?.("scroll", () => main.classList.toggle("is-scrolled", main.scrollTop > 1), { passive: true });
-    // rows rebuilt later (queue, playlists, settings) carry data-px and controls too
-    if (typeof MutationObserver === "function" && document.body) {
-      new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(node => {
-        if (node.nodeType !== 1) return;
-        applyPixelIcons(node);
-        enhanceLumen(node);
-      }))).observe(document.body, { childList: true, subtree: true });
-    }
-  } else playUiOldie();
-  if (shouldShowUiIntro()) {
-    const dialog = $("#ui-intro");
-    setTimeout(() => { if (!dialog?.open && shouldShowUiIntro()) dialog?.showModal?.(); }, 900);
+  applyPixelIcons();
+  // every control wears the design system's real glass from lumen-bridge.js, which watches for rows built later itself
+  // the sticky top bar only covers the page once it scrolls; at the top it sits under it so glows are not cut off
+  const main = $("#main");
+  main?.addEventListener?.("scroll", () => main.classList.toggle("is-scrolled", main.scrollTop > 1), { passive: true });
+  // rows rebuilt later (queue, playlists, settings) carry data-px too
+  if (typeof MutationObserver === "function" && document.body) {
+    new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(node => {
+      if (node.nodeType === 1) applyPixelIcons(node);
+    }))).observe(document.body, { childList: true, subtree: true });
   }
 }
 
@@ -751,7 +469,6 @@ function switchPage(name) {
     if (active) item.setAttribute?.("aria-current", "page");
     else item.removeAttribute?.("aria-current");
   });
-  globalThis.LumenLite?.syncPill?.($("#main-nav"));
   const main = $("#main");
   if (main && typeof main.scrollTo === "function") main.scrollTo({ top: 0 });
   const title = $("#page-title");
@@ -1056,7 +773,7 @@ function renderPlayer(player) {
   const volume = Math.round((player?.volume ?? .25) * 100);
   $("#volume-range").value = volume;
   $("#volume-range").style?.setProperty?.("--range-fill", `${volume}%`);
-  globalThis.LumenLite?.syncRange?.($("#volume-range"));
+  globalThis.LumenBridge?.sync?.($("#volume-range"));
   $("#volume-output").value = `${volume}%`;
   syncLoudMeme(volume);
   setVolumeVisual(volume);
@@ -1085,6 +802,7 @@ function syncQueueSelectionControls(queue) {
     selectAll.disabled = state.mutationBusy || queue.length === 0;
     selectAll.checked = queue.length > 0 && selectedCount === queue.length;
     selectAll.indeterminate = selectedCount > 0 && selectedCount < queue.length;
+    globalThis.LumenBridge?.sync?.(selectAll);
   }
   const queueList = $("#queue-list");
   if (queueList?.querySelectorAll) {
@@ -2548,22 +2266,16 @@ function setupPlayerSheet() {
   const track = $("#bar-track");
   if (typeof bar?.addEventListener !== "function" || typeof track?.addEventListener !== "function") return;
   const syncTrackRole = () => {
-    if (isCompactLayout() && uiVersion() !== "3") {
-      track.setAttribute?.("aria-controls", "player-bar");
-      track.setAttribute?.("aria-expanded", String(isPlayerOpen()));
-    } else {
-      track.removeAttribute?.("aria-controls");
-      track.removeAttribute?.("aria-expanded");
-    }
+    track.removeAttribute?.("aria-controls");
+    track.removeAttribute?.("aria-expanded");
   };
   syncTrackRole();
-  // on a 2.0 phone the bar opens the full player; on desktop, and on 3.0 phones where the player is home, it goes to the stage
+  // the bar goes to the stage: on phones the player is home
   track.addEventListener("click", () => {
     // the click that ends a drag gesture is not a tap
     if (performance.now() - (state.sheetDragEnd || 0) < 350) return;
     if (isPlayerOpen()) return;
-    if (isCompactLayout() && uiVersion() !== "3") setPlayerOpen(true);
-    else switchPage("dashboard");
+    switchPage("dashboard");
   });
   $("#player-collapse")?.addEventListener?.("click", () => setPlayerOpen(false));
   // pull the sheet down from its header or cover to close it
@@ -2598,9 +2310,9 @@ function setupPlayerSheet() {
   });
 }
 
-// ---------- 3.0 phones: the player is home and the queue is a drawer pulled up from the bottom ----------
+// ---------- phones: the player is home and the queue is a drawer pulled up from the bottom ----------
 function isQueueDrawerMode() {
-  return uiVersion() === "3" && isCompactLayout();
+  return isCompactLayout();
 }
 
 function isQueueOpen() {
@@ -2891,7 +2603,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupPanelResizers();
   setupPlayerSheet();
   setupQueueDrawer();
-  setupUiVersion();
+  setupUi();
   document.addEventListener("keydown", handleShortcut);
   window.addEventListener?.("resize", () => requestAnimationFrame(updateTrackTitleOverflow));
   requestAnimationFrame(updateTrackTitleOverflow);
