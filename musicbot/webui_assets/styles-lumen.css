@@ -73,6 +73,64 @@ html.lumen-bridge .lumen-twin { display: none !important; }
 .lumen-host-clock { vertical-align: middle; }
 html.lumen-bridge .np-clock { display: flex; align-items: center; justify-content: center; gap: 12px; }
 
+/* ---------- switching pages ----------
+   The page has a direction (app.js sets data-page-dir from the nav order): down the sidebar column on a desktop,
+   across the tab bar on a phone. The old page steps back the other way and is gone in 160ms; the new page's blocks
+   then arrive one after another on easeOutExpo, so the glass in them never sees two pages at once for long. */
+.app-shell { --pg-in-x: 0px; --pg-in-y: 18px; --pg-out-x: 0px; --pg-out-y: -8px; }
+.app-shell[data-page-dir="back"] { --pg-in-y: -18px; --pg-out-y: 8px; }
+@media (max-width: 860px) {
+  .app-shell, .app-shell[data-page-dir="back"] { --pg-in-x: 44px; --pg-in-y: 0px; --pg-out-x: -22px; --pg-out-y: 0px; }
+  .app-shell[data-page-dir="back"] { --pg-in-x: -44px; --pg-out-x: 22px; }
+  /* a narrow screen has no room for two pages at once: the old one is gone before the new one starts */
+  .page.is-leaving { animation-duration: 120ms; }
+  /* a page sliding in from the side must not widen the document: a phone browser would zoom out to fit it and every
+     fixed bar (tab bar, mini player) would drop by the difference until the page settled */
+  .main { overflow-x: clip; }
+}
+@keyframes pg-in { from { opacity: 0; translate: var(--pg-in-x) var(--pg-in-y); } }
+@keyframes pg-out { to { opacity: 0; translate: var(--pg-out-x) var(--pg-out-y); } }
+/* after the first switch the page itself never fades: its blocks do (left on, styles.css's page-in would replay the
+   moment is-entering comes off and blink the page) */
+.app-shell[data-page-dir] .page.is-active { animation: none; }
+.page.is-leaving { top: var(--pg-leave-top, var(--topbar-h)); animation: pg-out 150ms cubic-bezier(.4, 0, 1, 1) both; }
+.page.is-entering > *,
+.page.is-entering :is(.now-playing, .playlist-workbench, .settings-sections) > * {
+  animation: pg-in 560ms cubic-bezier(.16, 1, .3, 1) both;
+  animation-delay: calc(140ms + var(--pg-i, 0) * 45ms);
+}
+/* the blocks inside a page follow its toolbar */
+.page.is-entering > :nth-child(2), .page.is-entering :is(.now-playing, .playlist-workbench, .settings-sections) > :nth-child(1) { --pg-i: 1; }
+.page.is-entering > :nth-child(3), .page.is-entering :is(.now-playing, .playlist-workbench, .settings-sections) > :nth-child(2) { --pg-i: 2; }
+.page.is-entering > :nth-child(n + 4), .page.is-entering :is(.now-playing, .playlist-workbench, .settings-sections) > :nth-child(3) { --pg-i: 3; }
+.page.is-entering :is(.settings-sections) > :nth-child(n + 4) { --pg-i: 4; }
+/* a container that staggers its own children does not move as a block too */
+.page.is-entering > :is(.now-playing, .playlist-workbench, .settings-sections) { animation: none; }
+/* the title moves a third of the way (it sits at the edge, where the phone's clip would cut it) with the first block */
+@keyframes pg-title-in { from { opacity: 0; translate: calc(var(--pg-in-x) / 3) calc(var(--pg-in-y) / 2); } }
+.app-shell[data-page-dir] .topbar h1.is-swapping { animation: pg-title-in 520ms cubic-bezier(.16, 1, .3, 1) 140ms both; }
+@media (max-width: 860px) {
+  /* home has no page title on a phone: the title folds away and opens again instead of the top bar jumping */
+  [data-ui="3"] .app-shell .topbar h1 {
+    display: block; interpolate-size: allow-keywords; height: auto;
+    transition: height 480ms cubic-bezier(.16, 1, .3, 1), margin 480ms cubic-bezier(.16, 1, .3, 1), opacity 240ms ease-out;
+  }
+  [data-ui="3"] .app-shell[data-page="dashboard"] .topbar h1 { display: block; height: 0; margin-bottom: -16px; opacity: 0; }
+  /* the home transport, the drawer peek and the mini player come and go with the page instead of popping */
+  /* two names: the same name on both sides would not replay when home and the other pages trade places */
+  .app-shell[data-page-dir][data-page="dashboard"] :is(.player-bar, .queue-panel) { animation: pg-dock-home 560ms cubic-bezier(.16, 1, .3, 1) 230ms both; }
+  .app-shell[data-page-dir]:not([data-page="dashboard"]) .player-bar { animation: pg-dock-mini 560ms cubic-bezier(.16, 1, .3, 1) 140ms both; }
+}
+@keyframes pg-dock-home { from { opacity: 0; translate: 0 14px; } }
+@keyframes pg-dock-mini { from { opacity: 0; translate: 0 14px; } }
+@media (prefers-reduced-motion: reduce) {
+  .page.is-leaving { animation: page-out 120ms linear both; }
+  .page.is-entering > *, .page.is-entering :is(.now-playing, .playlist-workbench, .settings-sections) > *,
+  .app-shell[data-page-dir] .topbar h1.is-swapping { animation: upg-fade 160ms ease-out both; animation-delay: 0ms; }
+  .app-shell[data-page-dir] :is(.player-bar, .queue-panel) { animation: none !important; }
+  [data-ui="3"] .app-shell .topbar h1 { transition: none; }
+}
+
 /* ---------- the 3.1 upgrade (lumen-upgrade.js) ----------
    A browser that has not seen 3.1 yet keeps the app hidden until the overlay that still shows its old look is up
    (a failsafe brings it back if that never happens). While the notice is open the live page stays rendered under the

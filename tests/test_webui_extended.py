@@ -359,7 +359,7 @@ class WebUIExtendedAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('id="volume-icon"', html)
         self.assertIn('aria-pressed="false"', html)
         self.assertIn('/assets/styles.css?v=26', html)
-        self.assertIn('/assets/app.js?v=36', html)
+        self.assertIn('/assets/app.js?v=38', html)
 
         response = await self.client.get("/assets/styles.css")
         self.assertEqual(response.status, 200)
@@ -815,6 +815,10 @@ const response = (ok, payload) => ({
         self.assertIn(".lumen-host.lumen-backdrop { position: absolute; inset: 0;", lumen_css)
         self.assertIn("-webkit-backdrop-filter: none !important; backdrop-filter: none !important;", lumen_css)
         self.assertIn('[data-ui="3"] .player-bar { background: var(--surface); box-shadow: none;', lumen_css)
+        # pages switch with a direction; a phone clips the side slide so the browser never zooms out
+        self.assertIn('.app-shell[data-page-dir="back"]', lumen_css)
+        self.assertIn("@keyframes pg-in", lumen_css)
+        self.assertIn(".main { overflow-x: clip; }", lumen_css)
         # the bundle's Tailwind preflight zeroes margins: modal dialogs get their centring back
         self.assertIn("html.lumen-bridge dialog:modal { margin: auto; }", lumen_css)
         # a twin the page hides takes its glass with it

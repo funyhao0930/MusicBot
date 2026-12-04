@@ -452,16 +452,29 @@ function setupUi() {
   }
 }
 
+// pages switch with a direction: further down the nav (right on the phone tab bar) the new page comes from there,
+// the old one steps the other way; styles-lumen.css staggers the new page's blocks in
+const PAGE_ORDER = ["dashboard", "playlists", "settings", "permissions", "logs"];
+const pageTimers = [];
+
 function switchPage(name) {
   const current = $(".page.is-active");
   const next = $(`[data-page-panel="${name}"]`);
   if (!next || current === next) return;
   if (isPublicMode() && next.hasAttribute?.("data-local-only")) return;
+  const shell = $("#app-shell");
+  const from = PAGE_ORDER.indexOf(shell?.dataset?.page);
+  if (shell?.dataset) shell.dataset.pageDir = from > PAGE_ORDER.indexOf(name) ? "back" : "fwd";
+  pageTimers.splice(0).forEach(clearTimeout);
+  $$(".page.is-leaving").forEach(page => page.classList.remove("is-leaving"));
+  $$(".page.is-entering").forEach(page => page.classList.remove("is-entering"));
+  // the leaving page is lifted out of the flow where it stood (on a phone the top bar is taller than --topbar-h)
+  if (current?.style?.setProperty && typeof current.offsetTop === "number") current.style.setProperty("--pg-leave-top", `${current.offsetTop}px`);
   current?.classList.add("is-leaving");
   current?.classList.remove("is-active");
-  setTimeout(() => current?.classList.remove("is-leaving"), 150);
-  next.classList.add("is-active");
-  const shell = $("#app-shell");
+  pageTimers.push(setTimeout(() => current?.classList.remove("is-leaving"), 180));
+  next.classList.add("is-active", "is-entering");
+  pageTimers.push(setTimeout(() => next.classList.remove("is-entering"), 900));
   if (shell?.dataset) shell.dataset.page = name;
   $$(".nav-item").forEach(item => {
     const active = item.dataset.page === name;

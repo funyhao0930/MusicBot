@@ -537,6 +537,13 @@ A browser that has not seen 3.1 (`musicbot.uiIntroSeen.v31` unset) gets the upgr
 - **Skip and fallbacks.** A click or Esc skips to the end state. Reduced motion swaps every block to a 200ms fade with no dots or droplets. The end removes the overlay, writes `musicbot.uiIntroSeen.v31` and deletes `musicbot.uiVersion`.
 - **Retirement.** The legacy stylesheets and this upgrade go away in 3.2.
 
+### Switching pages
+- **Direction.** Pages switch with a direction taken from the nav order (控制台, 播放清單, 設定, 權限, 日誌). On a desktop the sidebar is a column, so the new page comes from below when moving down the list and from above when moving up. On a phone the tab bar runs across, so it comes from the right or the left.
+- **Timing.** The old page steps 8px the other way and is gone in 150ms (120ms on a phone, which has no room for two pages at once). The new page's blocks then arrive one after another, 45ms apart from 140ms, over 560ms on easeOutExpo (`cubic-bezier(.16, 1, .3, 1)`). The blocks are the toolbar and the content; for the stage, the playlist workbench and the settings sections, their own children. The page title moves a third of the distance with the first block.
+- **Phones.** Home has no page title, so the title folds to zero height instead of the top bar jumping (`interpolate-size`). The home transport and the drawer peek come back, and the mini player arrives, on their own 560ms rise. `.main` clips horizontal overflow: a page sliding in from the side would otherwise widen the document, the phone browser would zoom out, and every fixed bar would drop until the page settled.
+- **No glass sees two pages.** Because the old page leaves before the new one starts, the glass in the new page only briefly refracts the old one. The bridge's page-switch repaint clears that.
+- The page itself never fades after the first switch, only its blocks do. Left on, `styles.css`'s `page-in` would replay when `is-entering` comes off and blink the page. Reduced motion swaps it all for short fades.
+
 ### Night ⇄ day
 Each browser keeps its theme in `musicbot.uiTheme`. The head script applies it before the first paint. Switching crossfades the whole page from the old theme to the new one over 1000ms on easeOutExpo (`cubic-bezier(.16, 1, .3, 1)`), through a view transition limited by `html.is-theme-fading`. The ThemeToggle keeps out of the crossfade under its own `view-transition-name`. Without that, the old snapshot would show a second knob. `Lumen.setTheme` turns the design system's light at the same moment: moon `#8f8cff` at night, sun `#ffa50f` by day. The browser's `theme-color` follows: `#08090b` at night, `#e8e6e1` by day. Browsers without view transitions, and reduced motion, switch instantly.
 
