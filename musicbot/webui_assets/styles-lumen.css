@@ -232,6 +232,9 @@ html.lumen-bridge dialog:modal { margin: auto; }
 .lumen-host-nav .lumen-nav { display: flex; flex-direction: column; align-items: stretch; width: 100%; gap: 2px; padding: 4px; border-radius: 18px; }
 .lumen-host-nav .lumen-nav [role="radio"] { justify-content: flex-start; height: 44px; padding: 0 14px; border-radius: 14px; font-size: 14px; }
 .lumen-host-nav .lumen-nav [data-glass-highlight] { border-radius: 14px; }
+/* GlassTabs wraps each label in an inline span: its line box sat the inline-flex item on the text baseline,
+   2–3px above the middle of the 44px row. A flex wrapper centres the icon and the words on the row (and the lens) */
+.lumen-host-nav .lumen-nav [role="radio"] > span:not([data-glass-highlight]) { display: flex; align-items: center; }
 .lumen-nav-item { display: inline-flex; align-items: center; gap: 12px; }
 .lumen-nav-item .i, .lumen-nav-item .i.px { width: 20px; height: 20px; }
 /* the rail: icons only */
