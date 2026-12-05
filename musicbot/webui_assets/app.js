@@ -2341,32 +2341,56 @@ const DRAWER_BACKGROUND = [".sidebar", ".main", ".player-bar"];
 // "position + speed x 0.12s" decides, with 30% of the travel as the line. The backdrop dims with how far it is open.
 const drawer = { y: null, closedY: 0, spring: null };
 
+// the closed drawer rests where styles-v3.css puts it: translateY(100% - --peek-h - --bottom-ui). The spring must end on
+// that same line, so the two lengths are resolved by the CSS itself; measuring #main-nav would read 0 since 3.1 hides it
+// (its glass twin is the tab bar), which made the closed line 0 and the drawer jump open and shut.
 function drawerClosedY() {
   const panel = $("#queue-panel");
   const shell = $("#app-shell");
-  if (!panel?.getBoundingClientRect || !shell) return 0;
-  const peek = parseFloat(getComputedStyle(shell).getPropertyValue("--peek-h")) || 64;
-  const navTop = $("#main-nav")?.getBoundingClientRect?.().top ?? window.innerHeight;
-  return Math.max(0, panel.offsetHeight - peek - Math.max(0, window.innerHeight - navTop));
+  if (!panel?.getBoundingClientRect || !shell?.appendChild || !document.createElement) return 0;
+  const probe = document.createElement("div");
+  // height carries the peek, width the bottom UI (tab bar + gap + safe area)
+  probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;box-sizing:content-box;padding:0;border:0;height:var(--peek-h,64px);width:var(--bottom-ui,0px)";
+  shell.appendChild(probe);
+  const box = probe.getBoundingClientRect();
+  probe.remove();
+  return Math.max(0, panel.offsetHeight - (box.height || 64) - box.width);
 }
 
+// Everything around the drawer follows how far open it is: the backdrop darkens with it, and the tab bar (lifted above
+// the moving drawer by .is-queue-moving) fades out over the first 40% of the way up, so neither pops at either end.
 function paintDrawer() {
   const panel = $("#queue-panel");
   const scrim = $("#queue-scrim");
+  const shell = $("#app-shell");
+  const nav = $(".lumen-host-nav");
   if (!panel?.style) return;
   if (drawer.y === null) {
     panel.style.removeProperty("transform");
     scrim?.style?.removeProperty?.("opacity");
+    nav?.style?.removeProperty?.("opacity");
+    panel.style.removeProperty("--drawer-p");
+    shell?.classList?.remove?.("is-queue-moving");
     return;
   }
+  const progress = Math.max(0, Math.min(1, 1 - drawer.y / (drawer.closedY || 1)));
   panel.style.transform = `translateY(${drawer.y.toFixed(2)}px)`;
-  if (scrim?.style) scrim.style.opacity = String(Math.max(0, Math.min(1, 1 - drawer.y / (drawer.closedY || 1))));
+  if (scrim?.style) scrim.style.opacity = String(progress);
+  // the tab bar is gone by 40% open; the drawer's own content only shows from 15% (styles-lumen.css --drawer-p), so on
+  // the way down the list has faded before the tab bar comes back over it
+  if (nav?.style) nav.style.opacity = String(Math.max(0, 1 - progress / .4));
+  panel.style.setProperty("--drawer-p", progress.toFixed(3));
+  // held at the closed line (a drag just starting from the peek) counts as moving too, or the tab bar would blink out
+  // so does the first frame of closing, still at the open line, or the backdrop would cover the drawer for that frame
+  shell?.classList?.toggle?.("is-queue-moving", progress < 0.999 || shell.classList.contains("is-queue-closing"));
 }
 
 function drawerSpring() {
   const L = lumen();
   if (!L) return null;
-  if (!drawer.spring) drawer.spring = L.createSpring(value => { drawer.y = value; paintDrawer(); }, 0.5);
+  // near critical damping (critical is 2 * sqrt(320) ≈ 36): the knob's own 24 bounced the sheet 20px past open, which
+  // lifted its bottom edge off the screen, and sank the peek behind the tab bar on the way down
+  if (!drawer.spring) drawer.spring = L.createSpring(value => { drawer.y = value; paintDrawer(); }, 0.5, 320, 34);
   return drawer.spring;
 }
 
@@ -2450,7 +2474,8 @@ function setupQueueDrawer() {
         if (scrim) scrim.hidden = false;
       }
     }
-    drag = { id: event.pointerId, startY: event.clientY, origin: drawer.y ?? 0, dy: 0, v: 0, t: event.timeStamp, last: event.clientY, open };
+    const onGrabber = Boolean(event.target.closest(".queue-grabber"));
+    drag = { id: event.pointerId, startY: event.clientY, origin: drawer.y ?? 0, dy: 0, v: 0, t: event.timeStamp, last: event.clientY, open, onGrabber };
     panel.setPointerCapture?.(event.pointerId);
     panel.classList.add("is-dragging");
   });
@@ -2474,7 +2499,7 @@ function setupQueueDrawer() {
   });
   const release = event => {
     if (!drag || event.pointerId !== drag.id) return;
-    const { dy, open } = drag;
+    const { dy, open, onGrabber } = drag;
     const v = event.timeStamp - drag.t > 80 ? 0 : drag.v;
     drag = null;
     panel.classList.remove("is-dragging");
@@ -2483,8 +2508,12 @@ function setupQueueDrawer() {
     const spring = drawer.spring;
     if (spring) {
       if (Math.abs(dy) <= 6) {
-        // a tap: the click handlers decide
+        // a tap. The pointer was captured, so its click lands on the panel rather than on what was tapped: the tap is
+        // decided here and that click is swallowed. The grabber opens and closes; the peeking heading opens.
         if (!open) { drawer.y = null; paintDrawer(); const scrim = $("#queue-scrim"); if (scrim) scrim.hidden = true; }
+        state.drawerDragEnd = performance.now();
+        // (a cancelled pointer is no tap: the browser took the gesture)
+        if (event.type === "pointerup" && (onGrabber || !open)) setQueueOpen(!open);
         return;
       }
       const projected = drawer.y + v * .12;

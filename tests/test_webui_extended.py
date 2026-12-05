@@ -359,7 +359,7 @@ class WebUIExtendedAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('id="volume-icon"', html)
         self.assertIn('aria-pressed="false"', html)
         self.assertIn('/assets/styles.css?v=26', html)
-        self.assertIn('/assets/app.js?v=38', html)
+        self.assertIn('/assets/app.js?v=42', html)
 
         response = await self.client.get("/assets/styles.css")
         self.assertEqual(response.status, 200)
@@ -399,6 +399,11 @@ class WebUIExtendedAPITests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/assets/app.js")
         self.assertEqual(response.status, 200)
         javascript = await response.text()
+        # the phone queue drawer's closed line comes from the CSS lengths, not the hidden #main-nav (which read 0 and
+        # made the drawer jump), and a tap on the captured grabber is decided on pointerup
+        self.assertIn("width:var(--bottom-ui,0px)", javascript)
+        self.assertNotIn('$("#main-nav")?.getBoundingClientRect', javascript)
+        self.assertIn('event.type === "pointerup" && (onGrabber || !open)', javascript)
         self.assertIn("/api/playlists", javascript)
         self.assertIn("/api/permissions/group", javascript)
         self.assertIn("/api/restart", javascript)
@@ -826,6 +831,15 @@ const response = (ok, payload) => ({
         # the upgrade hides the app until its overlay is up; a failsafe brings it back even if no script runs
         self.assertIn("html[data-upgrade-from]:not(.is-upgrading) .app-shell", lumen_css)
         self.assertIn("upgrade-failsafe", lumen_css)
+        # transport presses move the dots themselves; the glass engine keeps the scale, so CSS never transitions it
+        self.assertIn("var GLYPH_MOTION = {", bridge)
+        self.assertIn("playGlyph(host, name)", bridge)
+        self.assertIn('h("span", { key: icon, className: "lumen-pp" }', bridge)
+        self.assertIn("@keyframes lumen-dot-in", lumen_css)
+        self.assertNotIn("transition: scale", lumen_css)
+        # the phone queue drawer: the backdrop follows the spring, and the tab bar rides above the moving drawer
+        self.assertIn('[data-ui="3"] .queue-scrim { animation: none; }', lumen_css)
+        self.assertIn(".app-shell.is-queue-moving .lumen-host-nav { z-index: 46; }", lumen_css)
 
         response = await self.client.get("/assets/lumen-upgrade.js")
         self.assertEqual(response.status, 200)

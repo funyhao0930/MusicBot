@@ -39,14 +39,39 @@ html.lumen-bridge .lumen-twin { display: none !important; }
 .lumen-toggle-btn { position: relative; }
 .lumen-toggle-btn.is-on { color: var(--lumen-rim, var(--rim)); }
 /* a lit toggle carries one dot under its glyph; repeat-one shows a small 1 instead */
-.lumen-toggle-btn.is-on:not(.is-one)::after {
+.lumen-toggle-btn::after {
   content: ""; position: absolute; left: 50%; bottom: 5px; width: 4px; height: 4px; margin-left: -2px; border-radius: 1px;
-  background: currentColor; pointer-events: none;
+  background: currentColor; pointer-events: none; opacity: 0; scale: 0;
+  transition: opacity 160ms ease-out, scale 160ms ease-out;
 }
+.lumen-toggle-btn.is-on:not(.is-one)::after { opacity: 1; scale: 1; transition: opacity 200ms ease-out 60ms, scale 420ms cubic-bezier(.16, 1, .3, 1) 60ms; }
 .lumen-badge {
   position: absolute; right: 6px; top: 5px; min-width: 13px; height: 13px; padding: 0 2px; border-radius: 4px;
   font: 800 10px/13px var(--font-display); text-align: center; color: var(--lumen-on-rim, #12111a); background: var(--lumen-rim, var(--rim));
-  pointer-events: none;
+  pointer-events: none; animation: lumen-pop 420ms cubic-bezier(.16, 1, .3, 1) both;
+}
+@keyframes lumen-pop { from { opacity: 0; scale: .3; } }
+
+/* ---------- player bar: pressing a button ----------
+   The glass engine owns the press itself: it writes the button's scale on its own spring (it swells under the finger),
+   so nothing here may transition scale or the two would fight frame by frame. What a press changes inside is ours:
+   the dots play their move (lumen-bridge.js playGlyph), toggles fade between off and lit, and the disabled dim fades. */
+.player-bar .lumen-host > button[data-glass-host] { transition: color 240ms ease-out, opacity 200ms ease-out; }
+/* app.js disables the transport while a request is in flight; most come back within a beat, so the dim waits that beat
+   instead of blinking the row (and the dots still moving in it) dark and light again */
+.player-bar .lumen-host > button[data-glass-host]:disabled { transition: color 240ms ease-out, opacity 220ms ease-out 200ms; }
+/* 9 dots across 18px: every dot lands on 2 whole pixels, so the moves stay crisp instead of smearing into grey */
+.player-bar .lumen-glyph { width: 18px; height: 18px; }
+/* play and pause trade places dot by dot, in four waves */
+.lumen-pp { display: grid; place-items: center; }
+.lumen-pp rect { transform-box: fill-box; transform-origin: center; animation: lumen-dot-in 260ms cubic-bezier(.2, .8, .3, 1) both; }
+.lumen-pp rect:nth-child(4n + 2) { animation-delay: 30ms; }
+.lumen-pp rect:nth-child(4n + 3) { animation-delay: 60ms; }
+.lumen-pp rect:nth-child(4n) { animation-delay: 90ms; }
+@keyframes lumen-dot-in { from { opacity: 0; scale: .2; } }
+@media (prefers-reduced-motion: reduce) {
+  .lumen-pp rect, .lumen-badge { animation: none; }
+  .lumen-toggle-btn::after { transition: opacity 160ms ease-out; scale: 1; }
 }
 
 /* ---------- player bar: progress and volume ---------- */
@@ -269,6 +294,16 @@ html.lumen-bridge dialog:modal { margin: auto; }
 
   /* the drawer is a plain surface: one big sheet, not glass */
   [data-ui="3"] .queue-panel { background: var(--surface); box-shadow: 0 -18px 40px -18px rgba(0, 0, 0, .55); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  /* app.js moves the drawer on a spring and darkens the backdrop with it, so the backdrop's own fade-in must not hold
+     its opacity; while the drawer moves (and only then) it slides above the backdrop and the tab bar stays above it,
+     fading out by itself as the drawer rises (paintDrawer) */
+  [data-ui="3"] .queue-scrim { animation: none; }
+  [data-ui="3"] .app-shell.is-queue-moving .queue-panel { z-index: 45; }
+  .app-shell.is-queue-moving .lumen-host-nav { z-index: 46; }
+  /* below its heading the drawer's content shows from 15% open to full at 50% (app.js sets --drawer-p) */
+  [data-ui="3"] .app-shell.is-queue-moving .queue-panel > :not(.queue-grabber):not(.panel-heading) {
+    opacity: clamp(0, calc((var(--drawer-p, 1) - .15) / .35), 1);
+  }
   /* home transport floats on the page; elsewhere the mini player sits on its own glass card */
   [data-ui="3"] .player-bar, [data-ui="3"] .app-shell:not([data-page="dashboard"]) .player-bar { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .player-bar:not(.is-floating-glass) > .lumen-backdrop { display: none; }

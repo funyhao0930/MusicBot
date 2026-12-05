@@ -131,6 +131,38 @@
     return glyphCache[key];
   }
 
+  /* ---------- dot glyphs that move when pressed ----------
+     A press plays a few frames on the glyph's own 9x9 dots, the way a dot-matrix display would: shuffle's two arrows
+     run off to the right and come back round, repeat's arrows travel the loop (top row right, bottom row left), the skip
+     triangles step up against their bar and back, stop folds in to its middle and opens again. Every run ends on the
+     glyph as drawn, so React's copy and the painted dots agree again. */
+  var OFF_FILL = "var(--lumen-pixel-off, rgba(255, 255, 255, .13))";
+  var WRAP = [1, 2, 3, 4, 5, 6, 7, 8, 0];
+  var GLYPH_MOTION = {
+    shuffle: { seq: WRAP, step: 30, at: function (x, y, f, on) { return on((x - f + 9) % 9, y); } },
+    repeat: { seq: WRAP, step: 34, at: function (x, y, f, on) { return y <= 2 ? on((x - f + 9) % 9, y) : on((x + f) % 9, y); } },
+    next: { seq: [1, 2, 2, 1, 0], step: 42, at: function (x, y, d, on) { return x === 8 ? on(x, y) : on(x - d, y); } },
+    prev: { seq: [1, 2, 2, 1, 0], step: 42, at: function (x, y, d, on) { return x === 0 ? on(x, y) : x + d <= 8 && on(x + d, y); } },
+    stop: { seq: [1, 2, 1, 0], step: 48, at: function (x, y, d, on) { return on(x, y) && x >= 1 + d && x <= 7 - d && y >= 1 + d && y <= 6 - d; } },
+  };
+  function playGlyph(host, name) {
+    var motion = GLYPH_MOTION[name], rows = GLYPHS[name];
+    var svg = host.querySelector("svg.lumen-glyph");
+    if (!motion || !svg || reduceMotion) return;
+    var rects = svg.querySelectorAll("rect");
+    if (rects.length !== 81) return;
+    var on = function (x, y) { return x >= 0 && x < 9 && !!rows[y] && rows[y][x] === "#"; };
+    clearTimeout(host._glyphTimer);
+    var i = 0;
+    (function frame() {
+      var f = motion.seq[i++];
+      for (var y = 0; y < 9; y++) for (var x = 0; x < 9; x++) {
+        rects[y * 9 + x].setAttribute("fill", motion.at(x, y, f, on) ? "currentColor" : OFF_FILL);
+      }
+      if (i < motion.seq.length) host._glyphTimer = setTimeout(frame, motion.step);
+    })();
+  }
+
   /* ---------- transport: five buttons plus stop, each its own glass ---------- */
   function bridgeButton(btn, name, render) {
     if (!btn) return;
@@ -142,7 +174,7 @@
         disabled: btn.disabled,
         "aria-label": btn.getAttribute("aria-label") || btn.title || "",
         title: btn.title || undefined,
-        onClick: function () { btn.click(); },
+        onClick: function () { btn.click(); playGlyph(host, name); },
       }, p.props), p.children);
     });
   }
@@ -162,7 +194,9 @@
     bridgeButton(document.getElementById("transport-previous"), "prev", function () { return { props: { icon: glyph("prev", 16) } }; });
     bridgeButton(document.getElementById("play-toggle"), "play", function (b) {
       var showPlay = b.classList.contains("is-paused");
-      return { props: { size: "lg", material: "tinted", className: "ink", icon: h(L.PixelIcon, { name: showPlay ? "play" : "pause", size: 24 }) } };
+      // keyed by the icon, so play and pause trade places by lighting up dot by dot (styles-lumen.css .lumen-pp)
+      var icon = showPlay ? "play" : "pause";
+      return { props: { size: "lg", material: "tinted", className: "ink", icon: h("span", { key: icon, className: "lumen-pp" }, h(L.PixelIcon, { name: icon, size: 24 })) } };
     });
     bridgeButton(document.getElementById("transport-next"), "next", function () { return { props: { icon: glyph("next", 16) } }; });
     bridgeButton(document.getElementById("transport-repeat"), "repeat", function (b) { return toggleProps(b, "repeat"); });
