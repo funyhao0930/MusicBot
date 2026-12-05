@@ -280,26 +280,72 @@ html.lumen-bridge dialog:modal { margin: auto; }
 [data-ui="3"] .toast { box-shadow: var(--float-shadow); -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--surface); }
 
 @media (max-width: 860px) {
-  /* the floating tab bar is the GlassTabs itself */
-  .lumen-host-nav {
-    position: fixed; left: 50%; bottom: calc(var(--tabbar-gap) + env(safe-area-inset-bottom)); z-index: 40;
-    width: max-content; max-width: calc(100vw - 24px); transform: translateX(-50%);
+  /* ---------- the phone dock, bottom up ----------
+     Home: the queue drawer's heading sits on the very bottom edge, the transport above it, the page nav above the
+     transport, then the stage. Every other page: the mini player at the bottom and the nav above it. Nothing is under
+     the drawer any more, so --bottom-ui (what the drawer's closed line clears, styles-v3.css and app.js) is only the
+     safe area. The nav keeps one fixed spot above the mini player and is lifted on home, so a page switch slides it. */
+  [data-ui="3"] .app-shell {
+    --bottom-ui: env(safe-area-inset-bottom); --tabbar-h: 40px;
+    --dock-gap: 10px; --mini-h: 64px; --transport-h: 81px;
+    --nav-bottom: calc(var(--bottom-ui) + var(--dock-gap) + var(--mini-h) + var(--dock-gap));
+    padding-bottom: calc(var(--nav-bottom) + var(--tabbar-h) + 24px);
   }
-  .lumen-host-nav .lumen-nav { flex-direction: row; height: var(--tabbar-h); padding: 5px; gap: 0; border-radius: 28px; }
-  .lumen-host-nav .lumen-nav [role="radio"] { flex-direction: column; justify-content: center; min-width: 64px; height: 100%; padding: 0 10px; border-radius: 23px; font-size: 11px; }
-  .lumen-host-nav .lumen-nav [data-glass-highlight] { border-radius: 23px; }
-  .lumen-nav-item { flex-direction: column; gap: 2px; }
-  .lumen-nav-item .i, .lumen-nav-item .i.px { width: 22px; height: 22px; }
+  [data-ui="3"] .app-shell[data-page="dashboard"] {
+    padding-bottom: 0;
+    --nav-lift: calc(var(--peek-h) + 8px + var(--transport-h) + 12px - var(--dock-gap) - var(--mini-h) - var(--dock-gap));
+  }
+  [data-ui="3"] .player-bar { bottom: calc(var(--bottom-ui) + var(--peek-h) + 8px); }
+  [data-ui="3"] .app-shell:not([data-page="dashboard"]) .player-bar { bottom: calc(var(--bottom-ui) + var(--dock-gap)); }
+  /* the stage gives the dock its room; the cover shrinks with the screen's height before anything overlaps */
+  [data-ui="3"] .now-playing { padding-bottom: calc(var(--bottom-ui) + var(--peek-h) + var(--transport-h) + var(--tabbar-h) + 44px); }
+  [data-ui="3"] .art-stage { width: min(100%, clamp(120px, calc(100dvh - 480px), 340px)); }
+
+  /* the page nav: a row of chips across the screen above the player, icon and name side by side, each on its own
+     capsule. It runs past the right edge and scrolls sideways (the edge fades), the lit page on the GlassTabs lens. */
+  .lumen-host-nav {
+    position: fixed; left: 0; right: 0; bottom: var(--nav-bottom); z-index: 40;
+    display: block; width: auto; max-width: none;
+    translate: 0 calc(-1 * var(--nav-lift, 0px));
+    transition: translate 520ms cubic-bezier(.16, 1, .3, 1);
+  }
+  .lumen-host-nav > .lumen-backdrop { display: none; }
+  .lumen-host-nav .lumen-nav-tabs {
+    display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding: 0 0 0 16px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 28px), transparent);
+  }
+  .lumen-host-nav .lumen-nav-tabs::-webkit-scrollbar { display: none; }
+  /* scrolled to the end, the last chip stops clear of the faded edge (a scroller's own end padding is not kept) */
+  .lumen-host-nav .lumen-nav-tabs::after { content: ""; flex: none; width: 28px; }
+  .lumen-host-nav .lumen-nav { flex: none; flex-direction: row; width: max-content; height: var(--tabbar-h); padding: 0; gap: 8px; border-radius: 0; background: transparent; }
+  .lumen-host-nav .lumen-nav [role="radio"] {
+    flex-direction: row; justify-content: center; height: 100%; padding: 0 15px; border-radius: 999px; font-size: 13px;
+    background: color-mix(in srgb, var(--ink) 9%, transparent);
+  }
+  .lumen-host-nav .lumen-nav [data-glass-highlight] { border-radius: 999px; }
+  .lumen-nav-item { flex-direction: row; gap: 6px; }
+  .lumen-nav-item .i, .lumen-nav-item .i.px { width: 18px; height: 18px; }
   .lumen-nav-item > span:not(.visually-hidden) { display: block; }
+  /* away from home the chips float over a scrolling page: the dock (chips and mini player) sits on the page's own
+     colour, fading in from above, so text never runs under them */
+  [data-ui="3"] .app-shell::after {
+    content: ""; position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; pointer-events: none;
+    height: calc(var(--nav-bottom) + var(--tabbar-h) + 28px);
+    background: linear-gradient(180deg, transparent, var(--surface) 28px);
+    transition: opacity 320ms ease-out;
+  }
+  [data-ui="3"] .app-shell[data-page="dashboard"]::after { opacity: 0; }
 
   /* the drawer is a plain surface: one big sheet, not glass */
   [data-ui="3"] .queue-panel { background: var(--surface); box-shadow: 0 -18px 40px -18px rgba(0, 0, 0, .55); -webkit-backdrop-filter: none; backdrop-filter: none; }
   /* app.js moves the drawer on a spring and darkens the backdrop with it, so the backdrop's own fade-in must not hold
-     its opacity; while the drawer moves (and only then) it slides above the backdrop and the tab bar stays above it,
-     fading out by itself as the drawer rises (paintDrawer) */
+     its opacity; while the drawer moves (and only then) it slides above the backdrop, over the transport and the nav */
   [data-ui="3"] .queue-scrim { animation: none; }
   [data-ui="3"] .app-shell.is-queue-moving .queue-panel { z-index: 45; }
-  .app-shell.is-queue-moving .lumen-host-nav { z-index: 46; }
+
+  /* night / day: the toggle is a small switch in the top strip, not the sidebar's big one (bundle: 120 x 62) */
+  .lumen-host-theme .lumen-toggle-sm { --w: 64px; --h: 34px; --pad: 3px; --k: 28px; --tr: 10px; --kr: 8px; }
   /* below its heading the drawer's content shows from 15% open to full at 50% (app.js sets --drawer-p) */
   [data-ui="3"] .app-shell.is-queue-moving .queue-panel > :not(.queue-grabber):not(.panel-heading) {
     opacity: clamp(0, calc((var(--drawer-p, 1) - .15) / .35), 1);

@@ -2357,18 +2357,17 @@ function drawerClosedY() {
   return Math.max(0, panel.offsetHeight - (box.height || 64) - box.width);
 }
 
-// Everything around the drawer follows how far open it is: the backdrop darkens with it, and the tab bar (lifted above
-// the moving drawer by .is-queue-moving) fades out over the first 40% of the way up, so neither pops at either end.
+// Everything around the drawer follows how far open it is: the backdrop darkens with it and the drawer's own content
+// shows from 15% open (styles-lumen.css --drawer-p), so nothing pops at either end. Rising, it covers the transport and
+// the page nav above it.
 function paintDrawer() {
   const panel = $("#queue-panel");
   const scrim = $("#queue-scrim");
   const shell = $("#app-shell");
-  const nav = $(".lumen-host-nav");
   if (!panel?.style) return;
   if (drawer.y === null) {
     panel.style.removeProperty("transform");
     scrim?.style?.removeProperty?.("opacity");
-    nav?.style?.removeProperty?.("opacity");
     panel.style.removeProperty("--drawer-p");
     shell?.classList?.remove?.("is-queue-moving");
     return;
@@ -2376,11 +2375,8 @@ function paintDrawer() {
   const progress = Math.max(0, Math.min(1, 1 - drawer.y / (drawer.closedY || 1)));
   panel.style.transform = `translateY(${drawer.y.toFixed(2)}px)`;
   if (scrim?.style) scrim.style.opacity = String(progress);
-  // the tab bar is gone by 40% open; the drawer's own content only shows from 15% (styles-lumen.css --drawer-p), so on
-  // the way down the list has faded before the tab bar comes back over it
-  if (nav?.style) nav.style.opacity = String(Math.max(0, 1 - progress / .4));
   panel.style.setProperty("--drawer-p", progress.toFixed(3));
-  // held at the closed line (a drag just starting from the peek) counts as moving too, or the tab bar would blink out
+  // held at the closed line (a drag just starting from the peek) counts as moving too: the drawer is above the backdrop
   // so does the first frame of closing, still at the open line, or the backdrop would cover the drawer for that frame
   shell?.classList?.toggle?.("is-queue-moving", progress < 0.999 || shell.classList.contains("is-queue-closing"));
 }
@@ -2472,6 +2468,8 @@ function setupQueueDrawer() {
         $("#app-shell")?.classList?.add?.("is-queue-peeking");
         const scrim = $("#queue-scrim");
         if (scrim) scrim.hidden = false;
+        // paint at once: the backdrop just shown must start clear, not dark for a frame until the finger moves
+        paintDrawer();
       }
     }
     const onGrabber = Boolean(event.target.closest(".queue-grabber"));

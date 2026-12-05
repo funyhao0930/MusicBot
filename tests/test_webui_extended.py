@@ -359,7 +359,7 @@ class WebUIExtendedAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('id="volume-icon"', html)
         self.assertIn('aria-pressed="false"', html)
         self.assertIn('/assets/styles.css?v=26', html)
-        self.assertIn('/assets/app.js?v=42', html)
+        self.assertIn('/assets/app.js?v=44', html)
 
         response = await self.client.get("/assets/styles.css")
         self.assertEqual(response.status, 200)
@@ -837,9 +837,13 @@ const response = (ok, payload) => ({
         self.assertIn('h("span", { key: icon, className: "lumen-pp" }', bridge)
         self.assertIn("@keyframes lumen-dot-in", lumen_css)
         self.assertNotIn("transition: scale", lumen_css)
-        # the phone queue drawer: the backdrop follows the spring, and the tab bar rides above the moving drawer
+        # the phone dock: the queue drawer on the bottom edge, the transport above it, the page nav as a row of chips
+        # above the transport (lifted there from its spot above the mini player); the backdrop follows the spring
         self.assertIn('[data-ui="3"] .queue-scrim { animation: none; }', lumen_css)
-        self.assertIn(".app-shell.is-queue-moving .lumen-host-nav { z-index: 46; }", lumen_css)
+        self.assertIn("--bottom-ui: env(safe-area-inset-bottom);", lumen_css)
+        self.assertIn("translate: 0 calc(-1 * var(--nav-lift, 0px));", lumen_css)
+        self.assertIn(".lumen-host-nav > .lumen-backdrop { display: none; }", lumen_css)
+        self.assertIn(".lumen-host-theme .lumen-toggle-sm { --w: 64px;", lumen_css)
 
         response = await self.client.get("/assets/lumen-upgrade.js")
         self.assertEqual(response.status, 200)
