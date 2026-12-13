@@ -10,6 +10,7 @@ restarts answer only to a browser signed in with the management password
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import html
 import ipaddress
 import logging
@@ -37,6 +38,12 @@ log = logging.getLogger(__name__)
 DEFAULT_PUBLIC_PORT = 8766
 SITE_TITLE = "糖音機網頁控制中心"
 SITE_DESCRIPTION = "手指輕點，免指令。無限暢享無廣告音樂!"
+# True while the request being handled comes from a browser signed in with the
+# management password. The playlist and requester helpers the base class calls
+# take no request, so they read it from here.
+_ADMIN_REQUEST: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "musicbot_public_admin_request", default=False
+)
 _PUBLIC_TEXT = re.compile(
     r'<(?P<tag>[a-z0-9]+)(?P<before>[^>]*?) data-public-text="(?P<text>[^"]*)"'
     r"(?P<after>[^>]*)>[^<]*</(?P=tag)>"
@@ -184,14 +191,20 @@ class MusicBotPublicWebUI(MusicBotWebUI):
         port: int = DEFAULT_PUBLIC_PORT,
         admin_password_path: pathlib.Path | str = DEFAULT_PASSWORD_PATH,
         admin_auth: AdminAuth | None = None,
+        secure_cookies: bool = True,
     ) -> None:
         super().__init__(bot, host="127.0.0.1", port=port, auto_open=False)
         self.admin_auth = admin_auth or AdminAuth(admin_password_path)
+        # Funnel serves the site over HTTPS. Browsers accept Secure cookies on
+        # http://localhost too, so only tests that run without a browser turn this off.
+        self.secure_cookies = secure_cookies
         # one password check at a time: scrypt is slow on purpose, and the lock counts in order
         self._login_lock = asyncio.Lock()
 
     def _web_requester(self, guild_id: int) -> Dict[str, Any] | None:
-        # public listeners are anonymous visitors, never the bot owner
+        # visitors are anonymous; a browser signed in with the management password is the owner
+        if _ADMIN_REQUEST.get():
+            return super()._web_requester(guild_id)
         return None
 
     @staticmethod
@@ -216,9 +229,15 @@ class MusicBotPublicWebUI(MusicBotWebUI):
     async def _public_security_middleware(
         self, request: web.Request, handler: Any
     ) -> web.StreamResponse:
-        request["musicbot_admin"] = self.admin_auth.session_valid(
-            request.cookies.get(SESSION_COOKIE)
-        )
+        admin = self.admin_auth.session_valid(request.cookies.get(SESSION_COOKIE))
+        request["musicbot_admin"] = admin
+        admin_token = _ADMIN_REQUEST.set(admin)
+        try:
+            return await self._guarded(request, handler)
+        finally:
+            _ADMIN_REQUEST.reset(admin_token)
+
+    async def _guarded(self, request: web.Request, handler: Any) -> web.StreamResponse:
 
         route_status = getattr(request.match_info.route, "status", None)
         if request.method in _WRITE_METHODS and route_status != 404:
@@ -311,8 +330,13 @@ class MusicBotPublicWebUI(MusicBotWebUI):
 
     @staticmethod
     def _request_origin(request: web.Request) -> str:
-        host = request.host
-        scheme = "http" if is_loopback_host(host) else "https"
+        """The address visitors used, for link previews (Funnel may forward it in headers)."""
+        host = request.headers.get("X-Forwarded-Host", "").split(",", 1)[0].strip() or request.host
+        scheme = request.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower()
+        if scheme not in {"http", "https"}:
+            scheme = "http" if is_loopback_host(host) else "https"
+        if not re.fullmatch(r"[A-Za-z0-9.\-]+(:\d{1,5})?", host):
+            return ""
         return f"{scheme}://{host}"
 
     async def _handle_index(self, request: web.Request) -> web.StreamResponse:
@@ -381,8 +405,7 @@ class MusicBotPublicWebUI(MusicBotWebUI):
             path="/",
             httponly=True,
             samesite="Strict",
-            # Funnel serves HTTPS; only a direct loopback test runs on plain HTTP
-            secure=not is_loopback_host(request.host),
+            secure=self.secure_cookies,
         )
         return response
 
@@ -391,8 +414,9 @@ class MusicBotPublicWebUI(MusicBotWebUI):
         response.del_cookie(SESSION_COOKIE, path="/")
         return response
 
-    @staticmethod
-    def _playlist_sources(playlist: Any) -> list[str]:
+    def _playlist_sources(self, playlist: Any) -> list[str]:
+        if _ADMIN_REQUEST.get():
+            return super()._playlist_sources(playlist)
         safe_sources = []
         for source in playlist:
             try:
@@ -405,13 +429,21 @@ class MusicBotPublicWebUI(MusicBotWebUI):
         return safe_sources
 
     def _playlist_can_delete(self, name: str) -> bool:
-        # Visitors to the public site never delete a whole playlist.
+        # Visitors never delete a whole playlist; the signed-in owner can, as on the local UI.
+        if _ADMIN_REQUEST.get():
+            return super()._playlist_can_delete(name)
         return False
 
     async def _handle_playlist_delete(self, request: web.Request) -> web.Response:
+        if self._is_admin(request):
+            return await super()._handle_playlist_delete(request)
         return self._error("Playlists cannot be deleted publicly", status=403)
 
+    # The signed-in owner may add any source the local UI accepts; visitors are
+    # limited to searches and YouTube links.
     async def _handle_queue_add(self, request: web.Request) -> web.Response:
+        if self._is_admin(request):
+            return await super()._handle_queue_add(request)
         try:
             body = await self._json_body(request)
             validate_public_media_input(body.get("query"))
@@ -420,6 +452,8 @@ class MusicBotPublicWebUI(MusicBotWebUI):
         return await super()._handle_queue_add(request)
 
     async def _handle_playlists_post(self, request: web.Request) -> web.Response:
+        if self._is_admin(request):
+            return await super()._handle_playlists_post(request)
         try:
             body = await self._json_body(request)
             if str(body.get("action", "")).strip().lower() == "add":
@@ -431,6 +465,8 @@ class MusicBotPublicWebUI(MusicBotWebUI):
     async def _handle_playlist_tracks_add(
         self, request: web.Request
     ) -> web.Response:
+        if self._is_admin(request):
+            return await super()._handle_playlist_tracks_add(request)
         try:
             body = await self._json_body(request)
             tracks = body.get("tracks")

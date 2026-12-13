@@ -94,8 +94,11 @@ ls config/playlists                                                     # 中文
 ## 5. 設定管理密碼 【你】
 
 ```bash
+sudo -iu musicbot        # 一定要用 bot 的帳號執行，不要用 root
 cd ~/MusicBot && .venv/bin/python -m musicbot.webui_admin
 ```
+
+- 用 root 執行的話，密碼檔會變成 root 擁有、權限 600，bot 讀不到，「管理」入口就會默默消失。
 
 - 會問兩次密碼，輸入時不會顯示。至少 10 個字元，建議用密碼管理器產生一組長的。
 - 密碼只以 scrypt 雜湊存在 `data/webui-admin.password`，權限是 600。
@@ -131,8 +134,8 @@ Wants=network-online.target
 User=musicbot
 WorkingDirectory=/home/musicbot/MusicBot
 ExecStart=/home/musicbot/MusicBot/.venv/bin/python run.py --no-checks
-Restart=on-failure
-RestartSec=6
+Restart=always
+RestartSec=10
 Environment=PYTHONUNBUFFERED=1
 
 [Install]
@@ -143,6 +146,10 @@ WantedBy=multi-user.target
 sudo systemctl daemon-reload
 sudo systemctl enable musicbot     # 先 enable，切換那一步再 start
 ```
+
+- 用 `Restart=always`，不用範例檔的 `on-failure`：bot 啟動失敗時（例如開機時網路還沒好）會以 exit code 0 結束，`on-failure` 不會再把它拉起來，公開網站就跟著停了。
+- 代價是 Discord 裡的關機指令會被 systemd 重新拉起來；真的要停就用 `sudo systemctl stop musicbot`。
+- 從公開網站按的兩種重啟都能在 systemd 下回來：軟重啟在同一個程序裡重來；完整重啟在 Linux 上用 `os.execlp` 原地換掉程序，PID 不變。
 
 ## 8. Tailscale Funnel（公開網站）
 
@@ -167,6 +174,7 @@ sudo tailscale funnel --bg 8766           # 公開網站 → https://tangyin.<ta
 4. 用手機網路（不要用主機本身）打開 `https://tangyin.<tailnet>.ts.net` 【你】
    - 播放器狀態要跟 Discord 一致
    - 按「管理」登入一次，確認設定頁打得開
+   - 在設定頁按一次「軟重啟」和一次「完整重啟」，兩次都要在一分鐘內自己連回來
    - 在主機上 curl 自己的 Funnel 網址可能遇到 hairpin 而失敗，那不代表壞掉
 5. 本機 Tailscale 的 `msi` 停掉 Funnel（`tailscale funnel reset`），讓舊網址失效 【你】
 6. 穩定一兩週後，再處理 Vercel 專案 `musicbot-public-site` 和 `.sites-sync`，看要刪除還是保留 【你】
@@ -194,7 +202,9 @@ sudo tailscale funnel --bg 8766           # 公開網站 → https://tangyin.<ta
 2. **Always Free 閒置回收**：Oracle 可能回收長期低使用率的 Always Free 主機，音樂 bot 大部分時間 CPU 很低。請到你帳號的 OCI 文件查目前的規則；升級成 Pay As You Go 但只用免費額度的帳號通常不受影響。
 3. **管理密碼是公開網站唯一的一道門**：
    - 密碼用長的、不要跟其他地方共用。
-   - 連續錯 5 次會鎖 1 分鐘，之後每錯一次等待時間加倍，最多 1 小時。鎖定是全站共用的，被亂試時你自己也要等；真的需要時可以用 SSH tunnel 開本機版，不受影響。
+   - 連續錯 5 次會鎖 1 分鐘，之後每錯一次等待時間加倍，最多 1 小時。
+   - 鎖定是全站共用的：拿到網址的人只要每小時試一次錯的密碼，就能讓管理登入一直鎖著，你自己也進不去。這時用 SSH tunnel 開本機版，不受影響。
+   - 如果 Funnel 會帶來源 IP（`X-Forwarded-For`），之後可以改成依 IP 分開鎖，要先上主機確認。
    - 登入有效 12 小時，重啟 bot 不會被登出。
 4. **bot 掛掉時整個網站都打不開**：不像 Vercel 還能顯示「連不到 bot」的頁面。要排查只能 SSH。
 5. **1 OCPU 的負載**：一個伺服器、一條語音串流加 ffmpeg 轉碼很輕鬆。同時開很多伺服器、又常用變速（`DefaultSpeed`）時 CPU 會比較吃緊，切換後用 `htop` 觀察一天。

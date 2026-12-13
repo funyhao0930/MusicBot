@@ -199,7 +199,10 @@ class PublicAdminFlowTests(unittest.IsolatedAsyncioTestCase):
             logout=logout,
         )
         self.bot = bot
-        self.ui = MusicBotPublicWebUI(bot, port=8766, admin_password_path=self.password_path)
+        # aiohttp's test client talks plain HTTP and would hold back a Secure cookie
+        self.ui = MusicBotPublicWebUI(
+            bot, port=8766, admin_password_path=self.password_path, secure_cookies=False
+        )
         self.ui.log_file = self.log_file
         self.client = TestClient(TestServer(self.ui.create_app()))
         await self.client.start_server()
@@ -251,6 +254,7 @@ class PublicAdminFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         cookie = response.cookies[SESSION_COOKIE]
         self.assertTrue(cookie["httponly"])
+        self.assertFalse(cookie["secure"])
         self.assertEqual(cookie["samesite"], "Strict")
         self.assertEqual(cookie["path"], "/")
 
@@ -294,6 +298,130 @@ class PublicAdminFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/api/config")).status, 401)
         status = await (await self.client.get("/api/status")).json()
         self.assertFalse(status["admin"])
+
+
+class PublicAdminCookieTests(unittest.IsolatedAsyncioTestCase):
+    async def test_session_cookie_is_secure_by_default(self) -> None:
+        from musicbot.webui_public import MusicBotPublicWebUI
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        password_path = pathlib.Path(folder.name) / "webui-admin.password"
+        write_password_file(password_path, PASSWORD)
+        bot = SimpleNamespace(
+            guilds=[], players={}, _init_time=100.0, init_ok=True, network_outage=False, latency=0.01
+        )
+        ui = MusicBotPublicWebUI(bot, port=8766, admin_password_path=password_path)
+        client = TestClient(TestServer(ui.create_app()))
+        await client.start_server()
+        self.addAsyncCleanup(client.close)
+
+        response = await client.post(
+            "/api/admin/login",
+            json={"password": PASSWORD},
+            headers={"X-MusicBot-CSRF": ui.csrf_token},
+        )
+
+        self.assertEqual(response.status, 200)
+        self.assertTrue(response.cookies[SESSION_COOKIE]["secure"])
+
+
+class PublicAdminFullAccessTests(unittest.IsolatedAsyncioTestCase):
+    """Signed in, the public site lifts the visitor limits, as the local Web UI would."""
+
+    async def asyncSetUp(self) -> None:
+        from musicbot.webui_public import MusicBotPublicWebUI
+        from tests.test_webui_extended import _AutoPlaylistManager, _Downloader
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        password_path = pathlib.Path(folder.name) / "webui-admin.password"
+        write_password_file(password_path, PASSWORD)
+
+        self.manager = _AutoPlaylistManager()
+        self.manager.get_playlist("mix.txt").data = [
+            "https://soundcloud.com/artist/hidden-from-public",
+            "https://youtu.be/AAAAAAAAAAA",
+        ]
+        guild = SimpleNamespace(id=1, name="測試伺服器", unavailable=False)
+        bot = SimpleNamespace(
+            guilds=[guild],
+            players={},
+            config=SimpleNamespace(register=SimpleNamespace(option_list=[])),
+            permissions=SimpleNamespace(groups={}),
+            downloader=_Downloader(),
+            playlist_mgr=self.manager,
+            server_data={},
+            _init_time=100.0,
+            init_ok=True,
+            network_outage=False,
+            latency=0.01,
+        )
+        self.ui = MusicBotPublicWebUI(
+            bot, port=8766, admin_password_path=password_path, secure_cookies=False
+        )
+        self.client = TestClient(TestServer(self.ui.create_app()))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+
+    def _csrf(self):
+        return {"X-MusicBot-CSRF": self.ui.csrf_token}
+
+    async def _mix(self):
+        listing = await (await self.client.get("/api/playlists")).json()
+        return next(item for item in listing["playlists"] if item["name"] == "mix")
+
+    async def test_visitor_limits_hold_until_the_owner_signs_in(self) -> None:
+        mix = await self._mix()
+        self.assertEqual([track["source"] for track in mix["tracks"]], ["https://youtu.be/AAAAAAAAAAA"])
+        self.assertFalse(mix["deletable"])
+        self.assertEqual(
+            (await self.client.delete("/api/playlists/mix", headers=self._csrf())).status, 403
+        )
+        refused = await self.client.post(
+            "/api/playlists/mix/tracks",
+            json={"tracks": ["https://soundcloud.com/artist/another"]},
+            headers=self._csrf(),
+        )
+        self.assertEqual(refused.status, 400)
+
+        login = await self.client.post(
+            "/api/admin/login", json={"password": PASSWORD}, headers=self._csrf()
+        )
+        self.assertEqual(login.status, 200)
+
+        mix = await self._mix()
+        self.assertEqual(
+            [track["source"] for track in mix["tracks"]],
+            ["https://soundcloud.com/artist/hidden-from-public", "https://youtu.be/AAAAAAAAAAA"],
+        )
+        self.assertTrue(mix["deletable"])
+
+        added = await self.client.post(
+            "/api/playlists/mix/tracks",
+            json={"tracks": ["https://soundcloud.com/artist/another"]},
+            headers=self._csrf(),
+        )
+        self.assertEqual(added.status, 200)
+        self.assertIn("https://soundcloud.com/artist/another", self.manager.playlists["mix"].data)
+
+        deleted = await self.client.delete("/api/playlists/mix", headers=self._csrf())
+        self.assertEqual(deleted.status, 200)
+        self.assertNotIn("mix", self.manager.playlists)
+
+    def test_signed_in_requests_are_credited_to_the_owner(self) -> None:
+        from musicbot.webui_public import _ADMIN_REQUEST
+
+        owner = SimpleNamespace(id=42, display_name="西呱呱", name="xiguagua")
+        self.ui.bot.config.owner_id = 42
+        self.ui.bot.get_guild = lambda guild_id: SimpleNamespace(get_member=lambda user_id: owner)
+
+        self.assertIsNone(self.ui._web_requester(1))
+        token = _ADMIN_REQUEST.set(True)
+        try:
+            self.assertEqual(self.ui._web_requester(1), {"id": 42, "name": "西呱呱"})
+        finally:
+            _ADMIN_REQUEST.reset(token)
 
 
 if __name__ == "__main__":
