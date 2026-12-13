@@ -116,9 +116,7 @@ class WebUILifecycleIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(blocker.wait_closed)
         self.addCleanup(blocker.close)
         port = blocker.sockets[0].getsockname()[1]
-        webui = MusicBotPublicWebUI(
-            SimpleNamespace(), port=port, proxy_token="test-proxy-token"
-        )
+        webui = MusicBotPublicWebUI(SimpleNamespace(), port=port)
 
         with self.assertRaises(OSError):
             await webui.start()

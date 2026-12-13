@@ -1,0 +1,200 @@
+# 糖音機搬到 Oracle Cloud ARM（1 OCPU / 6GB）步驟
+
+> 狀態：草案，等確認後才動手。全文只根據讀專案得到的資訊，還沒有碰雲端主機，也沒有改任何設定。
+> 標 **【你】** 的步驟要在 OCI 主控台、Tailscale 後台、Discord 這類網頁介面操作，或要輸入帳密、密碼，由你來做。
+>
+> 公開網站改成由 bot 直接提供（分支 `direct-public-webui`），**不再經過 Vercel**：
+> Funnel 直接把 `https://<機器名>.<tailnet>.ts.net` 接到 bot 的 8766 埠。
+> 任何人拿到網址都能用播放器；設定、權限、日誌、重啟要先輸入管理密碼。
+> 部署前要先把這個分支合併進 `master`。
+
+## 0. 現況盤點（從專案讀出來的）
+
+| 項目 | 本機現況 | 搬家時的影響 |
+|---|---|---|
+| 程式 | bot 實際用系統 Python 3.12（`.venv` 只是空殼），discord.py 從 GitHub 安裝，yt-dlp | 雲端也用 3.12，另建 venv |
+| FFmpeg | `bin/ffmpeg.exe`（Windows 版） | Linux 改用 `apt install ffmpeg`；`run.py` 會優先找 PATH 裡的 ffmpeg |
+| Opus | Windows 內建 DLL | Linux 要另外裝 `libopus0`，語音才會通 |
+| 本機 Web UI | `127.0.0.1:8765`，`WebUIAutoOpen = yes` | 只接受本機連線、沒有登入，**不能對外開放**；雲端上用公開網站的管理模式取代 |
+| 公開網站 | Vercel 轉送到 `127.0.0.1:8766` | 改成 bot 在 8766 直接提供整個網頁，Funnel 直接接 8766 |
+| 管理密碼 | 新功能，還沒設定 | 在主機上用 `python -m musicbot.webui_admin` 設定，存成 scrypt 雜湊（`data/webui-admin.password`） |
+| 音檔快取 | `audio_cache/` 約 29MB，`StorageLimitDays = 1` | 不用搬 |
+| yt-dlp cookies／OAuth | `data/` 裡沒有 cookies 檔 | 本機靠住宅 IP，到雲端可能就需要了（見風險 1） |
+| 現有 Dockerfile | `python:3.8-alpine` | 太舊，ARM 上還要自己編 pynacl／cffi，**不採用** |
+
+要手動帶過去的檔案（都在 `.gitignore` 裡，git clone 拿不到）：
+
+- `config/options.ini`（含 Discord Bot Token）
+- `config/permissions.ini`、`config/aliases.json`
+- `config/blocklist_songs.txt`、`config/blocklist_users.txt`
+- `config/playlists/`（含中文檔名，要用 scp 或 rsync 傳，不要用 Windows 的 zip）
+- 整個 `data/` 資料夾：伺服器資料夾、`playlist_cachemap.json`、`server_names.txt`
+  - 舊的 `webui-public-proxy.token` 是 Vercel 用的，直接公開後用不到，可以不帶
+
+`options.ini` 裡的路徑類設定（`AudioCachePath`、`AutoPlaylistDirectory`、`MediaFileDirectory`、兩個 blocklist）都是空的，用的是相對預設值，不必為了 Linux 修改。
+
+---
+
+## 1. 建主機 【你】
+
+1. OCI 主控台 → Compute → Create instance
+   - Image：**Ubuntu 24.04（aarch64）**，內建 Python 3.12，跟本機版本一致
+   - Shape：`VM.Standard.A1.Flex`，1 OCPU / 6GB
+   - 開機磁碟：預設 47GB 就夠
+   - 上傳你的 SSH 公鑰
+2. 確認 home region，記下公開 IP。
+3. 網路：Security List **只留 22/tcp（SSH）**，不要開 8765／8766。Funnel 走的是對外連線，不需要開入站埠。
+
+## 2. 主機基礎設定
+
+```bash
+sudo timedatectl set-timezone Asia/Taipei
+sudo apt update && sudo apt full-upgrade -y
+sudo apt install -y python3-venv python3-dev build-essential git ffmpeg libopus0 libffi-dev libsodium-dev
+# 6GB RAM 很夠，但加 2GB swap 可以防 yt-dlp 偶爾吃記憶體
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+sudo useradd -m -s /bin/bash musicbot     # 用專用帳號跑，不要用 root
+```
+
+## 3. 部署程式
+
+```bash
+sudo -iu musicbot
+git clone https://github.com/funyhao0930/MusicBot.git ~/MusicBot   # repo 是 private 的話要先設 deploy key
+cd ~/MusicBot && git checkout master
+python3 -m venv .venv
+.venv/bin/pip install -U pip wheel
+.venv/bin/pip install -r requirements.txt
+```
+
+- discord.py 是從 GitHub 安裝的，所以主機上要有 git。
+- Ubuntu ARM 上 pynacl 有現成 wheel，通常不用自己編。
+
+## 4. 從本機傳設定與資料（在本機 PowerShell 執行）
+
+做這步之前，**先停掉本機的 bot**，避免 `data/` 在複製途中被寫入。
+
+```powershell
+scp -r C:\Users\User\MusicBot\data musicbot@<公開IP>:~/MusicBot/
+scp C:\Users\User\MusicBot\config\options.ini C:\Users\User\MusicBot\config\permissions.ini C:\Users\User\MusicBot\config\aliases.json C:\Users\User\MusicBot\config\blocklist_*.txt musicbot@<公開IP>:~/MusicBot/config/
+scp -r C:\Users\User\MusicBot\config\playlists musicbot@<公開IP>:~/MusicBot/config/
+```
+
+傳完之後在主機上：
+
+```bash
+cd ~/MusicBot
+chmod 600 config/options.ini
+sed -i 's/^WebUIAutoOpen = yes/WebUIAutoOpen = no/' config/options.ini   # 主機沒有螢幕
+grep -E '^WebUIPublic(Enabled|Port)' config/options.ini                 # 要是 yes / 8766
+ls config/playlists                                                     # 中文檔名的清單都要在
+```
+
+## 5. 設定管理密碼 【你】
+
+```bash
+cd ~/MusicBot && .venv/bin/python -m musicbot.webui_admin
+```
+
+- 會問兩次密碼，輸入時不會顯示。至少 10 個字元，建議用密碼管理器產生一組長的。
+- 密碼只以 scrypt 雜湊存在 `data/webui-admin.password`，權限是 600。
+- 之後要換密碼就重跑一次。換掉後所有已登入的瀏覽器都會被登出。
+- 要關掉管理登入：`.venv/bin/python -m musicbot.webui_admin --remove`。關掉後公開網站的「管理」入口會自己消失。
+- bot 不用重啟，新密碼馬上生效。
+
+## 6. 煙霧測試：YouTube 能不能抓（最關鍵的一步）
+
+這一步不會登入 Discord，本機 bot 還沒停也沒關係。
+
+```bash
+cd ~/MusicBot
+.venv/bin/yt-dlp -F "<播放清單裡任一首的網址>"
+.venv/bin/yt-dlp -f bestaudio -o '/tmp/t.%(ext)s' "<同一首>"
+```
+
+- 能列出格式、也能下載 → 進第 7 步。
+- 出現 `Sign in to confirm you're not a bot` → 見風險 1 的對策，解決前不要切換。
+- 新版 yt-dlp 抓 YouTube 可能要外部 JS runtime（例如 deno，有 aarch64 版本）。看到相關警告時，依 yt-dlp 當下的說明安裝。
+
+## 7. systemd 服務
+
+以 `musicbot.service.example` 為基礎，建立 `/etc/systemd/system/musicbot.service`：
+
+```ini
+[Unit]
+Description=糖音機 MusicBot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=musicbot
+WorkingDirectory=/home/musicbot/MusicBot
+ExecStart=/home/musicbot/MusicBot/.venv/bin/python run.py --no-checks
+Restart=on-failure
+RestartSec=6
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable musicbot     # 先 enable，切換那一步再 start
+```
+
+## 8. Tailscale Funnel（公開網站）
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up --hostname=tangyin      # 用瀏覽器登入 【你】
+sudo tailscale funnel --bg 8766           # 公開網站 → https://tangyin.<tailnet>.ts.net
+```
+
+- tailnet 若還沒開放 Funnel，第一次執行時會給一個連結，要到後台開啟 【你】。
+- **到 Tailscale 後台對這台機器按「Disable key expiry」**【你】。機器金鑰預設大約 180 天過期，過期時網址不變，但會連不上。
+- 網址只跟機器名稱和 tailnet 名稱有關。重啟 bot、重開主機、換 IP 都不會變。
+- **只把 8766 放上 Funnel，8765 絕對不要。** 8765 是沒有登入的本機版。
+- 管理功能直接在公開網站上用：按導覽列的「管理」（鑰匙圖示），輸入密碼就會出現設定、權限、日誌，重啟按鈕在設定頁，登出也在設定頁。
+- 想用完全不經網路的本機版時，開 SSH tunnel：`ssh -L 8765:127.0.0.1:8765 musicbot@<IP>`，再開 `http://127.0.0.1:8765`。
+
+## 9. 切換（同一個 Discord Token 不能兩邊同時上線）
+
+1. 本機：關掉 `run.bat`，並取消本機的開機自動啟動（如果有設）【你】
+2. 主機：`sudo systemctl start musicbot && journalctl -u musicbot -f`，看到登入成功、WebUI 有在聽 8765／8766
+3. Discord：叫 bot 進語音頻道放一首，確認有聲音（測 libopus 與 ffmpeg）【你】
+4. 用手機網路（不要用主機本身）打開 `https://tangyin.<tailnet>.ts.net` 【你】
+   - 播放器狀態要跟 Discord 一致
+   - 按「管理」登入一次，確認設定頁打得開
+   - 在主機上 curl 自己的 Funnel 網址可能遇到 hairpin 而失敗，那不代表壞掉
+5. 本機 Tailscale 的 `msi` 停掉 Funnel（`tailscale funnel reset`），讓舊網址失效 【你】
+6. 穩定一兩週後，再處理 Vercel 專案 `musicbot-public-site` 和 `.sites-sync`，看要刪除還是保留 【你】
+
+**回滾**：停雲端服務 → 本機重開 `run.bat` → 本機 `msi` 重新 `tailscale funnel --bg 8766`。本機安裝在穩定之前都先別刪。
+
+## 10. 之後的日常維護
+
+- 更新程式：`cd ~/MusicBot && git pull && .venv/bin/pip install -U -r requirements.txt && sudo systemctl restart musicbot`
+  - 也可以在公開網站登入管理後，從設定頁按「完整重啟」。但 `git pull` 還是要 SSH 進去做。
+- 單獨更新 yt-dlp：`.venv/bin/pip install -U yt-dlp`。YouTube 常改版，抓不到歌時先做這個。
+- 看日誌：公開網站管理模式的「日誌」頁，或 `journalctl -u musicbot -n 200`
+- 備份：定期把 `config/` 與 `data/` 拉回本機（`scp -r`）
+- `sudo apt install unattended-upgrades` 自動安裝安全更新
+
+---
+
+## 風險與要你決定或查證的事
+
+1. **YouTube 擋資料中心 IP（最大的風險）**：Oracle 的 IP 很容易被要求驗證。依序可試：
+   - (a) 更新 yt-dlp
+   - (b) 把 YouTube cookies 匯出成 `data/` 下的 cookies 檔。程式已支援（`config.cookies_path`），但最好用一個小號，不要用主帳號。
+   - (c) 在 `YtdlpProxy` 設一個住宅代理，需要另外付費
+   - 第 6 步過不了就先不要切換。
+2. **Always Free 閒置回收**：Oracle 可能回收長期低使用率的 Always Free 主機，音樂 bot 大部分時間 CPU 很低。請到你帳號的 OCI 文件查目前的規則；升級成 Pay As You Go 但只用免費額度的帳號通常不受影響。
+3. **管理密碼是公開網站唯一的一道門**：
+   - 密碼用長的、不要跟其他地方共用。
+   - 連續錯 5 次會鎖 1 分鐘，之後每錯一次等待時間加倍，最多 1 小時。鎖定是全站共用的，被亂試時你自己也要等；真的需要時可以用 SSH tunnel 開本機版，不受影響。
+   - 登入有效 12 小時，重啟 bot 不會被登出。
+4. **bot 掛掉時整個網站都打不開**：不像 Vercel 還能顯示「連不到 bot」的頁面。要排查只能 SSH。
+5. **1 OCPU 的負載**：一個伺服器、一條語音串流加 ffmpeg 轉碼很輕鬆。同時開很多伺服器、又常用變速（`DefaultSpeed`）時 CPU 會比較吃緊，切換後用 `htop` 觀察一天。

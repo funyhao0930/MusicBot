@@ -71,6 +71,7 @@ const PIXEL_ICONS = {
   home: ["...........", ".....#.....", "....###....", "...#####...", "..#######..", ".#########.", "..#######..", "..##...##..", "..##...##..", "..##...##..", "..........."],
   list: ["...........", "...........", "##.########", "...........", "##.########", "...........", "##.########", "...........", "##.########", "...........", "..........."],
   queue: ["...........", "#######....", "...........", "#######....", "...........", "####..#....", "......##...", "####..###..", "......##...", "......#....", "..........."],
+  key: ["...........", "......###..", ".....#...#.", ".....#.#.#.", ".....#...#.", "....#.###..", "...#.......", "..#........", ".##........", "#.#........", "..........."],
   lock: ["...........", "...#####...", "..#.....#..", "..#.....#..", ".#########.", ".#########.", ".####.####.", ".####.####.", ".#########.", ".#########.", "..........."],
   log: ["...........", "..#######..", "..#.....##.", "..#.###..#.", "..#......#.", "..#.####.#.", "..#......#.", "..#.###..#.", "..#......#.", "..########.", "..........."],
   plus: ["...........", "...........", ".....#.....", ".....#.....", ".....#.....", "..#######..", ".....#.....", ".....#.....", ".....#.....", "...........", "..........."],
@@ -332,6 +333,11 @@ async function api(path, options = {}) {
     payload = { error: "伺服器回傳了無法解析的內容" };
   }
   if (!response.ok) {
+    // a management session that expired or was signed out elsewhere: reload into the public page
+    if (response.status === 401 && isAdminMode()) {
+      toast("管理登入已過期，請重新登入", "error");
+      setTimeout(() => window.location.reload(), 900);
+    }
     const error = new Error(payload.error || `HTTP ${response.status}`);
     // the public proxy rewrites error text, so callers branch on the status instead
     error.status = response.status;
@@ -386,6 +392,11 @@ function wait(ms) {
 
 function isPublicMode() {
   return document.documentElement?.dataset?.mode === "public";
+}
+
+// the public site after the management password: the local-only pages are back
+function isAdminMode() {
+  return document.documentElement?.dataset?.mode === "admin";
 }
 
 // ---------- 3.1: one interface for everyone, with a night / day theme ----------
@@ -1471,6 +1482,7 @@ async function refreshSnapshot() {
   try {
     const status = await api("/api/status");
     state.csrf = status.csrf_token;
+    syncAdminControls(status);
     setConnected(status.ready && !status.network_outage, status.network_outage ? "網路中斷" : status.ready ? `${status.latency_ms} ms` : "啟動中");
     const guildData = await api("/api/guilds");
     renderGuilds(guildData.guilds);
@@ -2067,6 +2079,72 @@ async function loadPermissions() {
   }
 }
 
+// ---------- management sign-in (public site only) ----------
+function syncAdminControls(status) {
+  const entry = $('.nav-item[data-page="admin-login"]');
+  const showEntry = isPublicMode() && Boolean(status?.admin_available);
+  if (entry && entry.hidden === showEntry) entry.hidden = !showEntry;
+  const logout = $("#admin-logout");
+  if (logout && logout.hidden === isAdminMode()) logout.hidden = !isAdminMode();
+}
+
+function setAdminLoginError(message) {
+  const error = $("#admin-login-error");
+  if (!error) return;
+  error.textContent = message || "";
+  error.hidden = !message;
+}
+
+function openAdminLogin() {
+  const dialog = $("#admin-login-dialog");
+  if (!dialog || dialog.open) return;
+  setAdminLoginError("");
+  $("#admin-password").value = "";
+  $("#admin-login-submit").disabled = false;
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.hidden = false;
+  $("#admin-password").focus();
+}
+
+async function submitAdminLogin(event) {
+  event.preventDefault();
+  const password = $("#admin-password").value;
+  if (!password) {
+    setAdminLoginError("請輸入管理密碼");
+    return;
+  }
+  const submit = $("#admin-login-submit");
+  submit.disabled = true;
+  setAdminLoginError("");
+  try {
+    await api("/api/admin/login", { method: "POST", body: { password } });
+    $("#admin-password").value = "";
+    toast("已登入管理模式");
+    // the bot serves the page itself in admin mode, so load it again
+    setTimeout(() => window.location.reload(), 400);
+  } catch (error) {
+    setAdminLoginError(error.message);
+    $("#admin-password").select();
+    submit.disabled = false;
+  }
+}
+
+async function adminLogout() {
+  const confirmed = await confirmAction({
+    title: "要登出管理模式嗎？",
+    message: "設定、權限、日誌與重啟會再次隱藏，要用時重新輸入密碼即可。",
+    confirmLabel: "登出",
+  });
+  if (!confirmed) return;
+  try {
+    await api("/api/admin/logout", { method: "POST" });
+  } catch (error) {
+    toast(error.message, "error");
+    return;
+  }
+  window.location.reload();
+}
+
 async function requestRestart(mode) {
   const label = mode === "soft" ? "軟重啟" : "完整重啟";
   const confirmed = await confirmAction({
@@ -2572,7 +2650,14 @@ function handleShortcut(event) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  $$(".nav-item").forEach(button => button.addEventListener("click", () => switchPage(button.dataset.page)));
+  $$(".nav-item").forEach(button => button.addEventListener("click", () => {
+    if (button.dataset.page === "admin-login") openAdminLogin();
+    else switchPage(button.dataset.page);
+  }));
+  $("#admin-login-form")?.addEventListener("submit", submitAdminLogin);
+  $("#admin-login-cancel")?.addEventListener("click", () => closeDialog($("#admin-login-dialog")));
+  setupDialogDismiss($("#admin-login-dialog"), "");
+  $("#admin-logout")?.addEventListener("click", adminLogout);
   $$('[data-action]').forEach(button => button.addEventListener("click", () => {
     kickTransportGlyph(button);
     return playerAction(button.dataset.action, button);

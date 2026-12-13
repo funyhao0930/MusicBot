@@ -358,8 +358,8 @@ class WebUIExtendedAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('id="progress-track"', html)
         self.assertIn('id="volume-icon"', html)
         self.assertIn('aria-pressed="false"', html)
-        self.assertIn('/assets/styles.css?v=26', html)
-        self.assertIn('/assets/app.js?v=44', html)
+        self.assertIn('/assets/styles.css?v=27', html)
+        self.assertIn('/assets/app.js?v=45', html)
 
         response = await self.client.get("/assets/styles.css")
         self.assertEqual(response.status, 200)

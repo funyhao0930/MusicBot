@@ -936,7 +936,7 @@ class Config:
             dest="webui_public_enabled",
             getter="getboolean",
             default=ConfigDefaults.webui_public_enabled,
-            comment="Enable the authenticated loopback API for an HTTPS proxy.",
+            comment="Serve the public Web UI on loopback for Tailscale Funnel; management needs a password.",
         )
         self.webui_public_port: int = self.register.init_option(
             section="WebUI",
@@ -944,7 +944,7 @@ class Config:
             dest="webui_public_port",
             getter="getint",
             default=ConfigDefaults.webui_public_port,
-            comment="Loopback TCP port used by the authenticated public API.",
+            comment="Loopback TCP port of the public Web UI that Funnel forwards to.",
         )
 
         # Convert all path constants into config as pathlib.Path objects.

@@ -55,6 +55,8 @@ _ASSET_CONTENT_TYPES = {
     "icon-repeat-one.svg": "image/svg+xml",
     "icon-stop.svg": "image/svg+xml",
     "icon-state-dot.svg": "image/svg+xml",
+    "favicon.svg": "image/svg+xml",
+    "og-image.webp": "image/webp",
     "meme-dance.webp": "image/webp",
     "meme-you-penguin.webp": "image/webp",
     "meme-writing.webp": "image/webp",
@@ -479,7 +481,11 @@ class MusicBotWebUI:
             "queue": [entry_to_payload(entry) for entry in entries],
         }
 
-    async def _handle_status(self, _request: web.Request) -> web.Response:
+    def _status_extra(self, request: web.Request) -> Dict[str, Any]:
+        """Fields a subclass adds to /api/status (the public Web UI's sign-in state)."""
+        return {}
+
+    async def _handle_status(self, request: web.Request) -> web.Response:
         init_time = float(getattr(self.bot, "_init_time", time.time()))
         return web.json_response(
             {
@@ -495,6 +501,7 @@ class MusicBotWebUI:
                 "guild_count": len(getattr(self.bot, "guilds", [])),
                 "player_count": len(getattr(self.bot, "players", {})),
                 "csrf_token": self.csrf_token,
+                **self._status_extra(request),
             }
         )
 

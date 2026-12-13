@@ -1,10 +1,18 @@
-"""Authenticated loopback API intended for a separate HTTPS proxy."""
+"""The public Web UI: the player for anyone with the link, management behind a password.
+
+It binds to loopback only and is published by Tailscale Funnel, which terminates
+HTTPS. Visitors get the same page as the local Web UI in public mode, with media
+input limited to searches and YouTube links. Settings, permissions, logs and
+restarts answer only to a browser signed in with the management password
+(see musicbot/webui_admin.py).
+"""
 
 from __future__ import annotations
 
-import logging
+import asyncio
+import html
 import ipaddress
-import os
+import logging
 import pathlib
 import re
 import secrets
@@ -13,13 +21,26 @@ from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import web
 
-from .webui import MusicBotWebUI, public_api_routes
+from .webui import MusicBotWebUI, is_loopback_host, public_api_routes
+from .webui_admin import (
+    DEFAULT_PASSWORD_PATH,
+    SESSION_COOKIE,
+    AdminAuth,
+    AdminLocked,
+    AdminNotConfigured,
+    AdminWrongPassword,
+)
 
 
 log = logging.getLogger(__name__)
 
 DEFAULT_PUBLIC_PORT = 8766
-DEFAULT_PROXY_TOKEN_PATH = pathlib.Path("data/webui-public-proxy.token")
+SITE_TITLE = "糖音機網頁控制中心"
+SITE_DESCRIPTION = "手指輕點，免指令。無限暢享無廣告音樂!"
+_PUBLIC_TEXT = re.compile(
+    r'<(?P<tag>[a-z0-9]+)(?P<before>[^>]*?) data-public-text="(?P<text>[^"]*)"'
+    r"(?P<after>[^>]*)>[^<]*</(?P=tag)>"
+)
 _SAFE_SERVER_ERROR = "伺服器暫時無法處理請求，請稍後再試。"
 _SAFE_CLIENT_ERRORS = {
     400: "請求內容不正確。",
@@ -111,64 +132,93 @@ def validate_public_media_input(raw_value: Any) -> str:
     raise ValueError("Only direct YouTube video and playlist URLs are allowed")
 
 
-def load_or_create_proxy_token(
-    token_path: pathlib.Path | str = DEFAULT_PROXY_TOKEN_PATH,
-) -> str:
-    """Load the private proxy token, creating a high-entropy token once."""
-    path = pathlib.Path(token_path)
-    try:
-        token = path.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        token = ""
+def build_public_html(local_html: str, *, origin: str = "", admin: bool = False) -> str:
+    """Turn the local index.html into the public page without forking its markup.
 
-    if token:
-        return token
+    `admin` marks a browser signed in with the management password: the page then
+    shows the management pages the public mode hides.
+    """
+    mode = "admin" if admin else "public"
+    page = local_html.replace("\r\n", "\n")
+    marker = '<html lang="zh-Hant">'
+    if page.count(marker) != 1:
+        raise ValueError("index.html must contain exactly one <html lang=\"zh-Hant\">")
+    page = page.replace(marker, f'<html lang="zh-Hant" data-mode="{mode}">')
+    page = re.sub(r"<title>[^<]*</title>", f"<title>{SITE_TITLE}</title>", page, count=1)
+    page = _PUBLIC_TEXT.sub(
+        lambda m: f"<{m['tag']}{m['before']}{m['after']}>{m['text']}</{m['tag']}>", page
+    )
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    generated = secrets.token_urlsafe(48)
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        token = path.read_text(encoding="utf-8").strip()
-        if not token:
-            raise RuntimeError("Public proxy token file is empty")
-        return token
-
-    with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as token_file:
-        token_file.write(generated)
-    return generated
+    title = html.escape(SITE_TITLE)
+    description = html.escape(SITE_DESCRIPTION)
+    image = html.escape(f"{origin}/assets/og-image.webp")
+    meta = "\n".join(
+        f"  {tag}"
+        for tag in (
+            f'<meta name="description" content="{description}">',
+            f'<meta property="og:title" content="{title}">',
+            f'<meta property="og:description" content="{description}">',
+            '<meta property="og:type" content="website">',
+            f'<meta property="og:image" content="{image}">',
+            '<meta property="og:image:width" content="405">',
+            '<meta property="og:image:height" content="451">',
+            '<meta property="og:image:alt" content="糖音機 公開控制中心預覽圖片">',
+            '<meta name="twitter:card" content="summary_large_image">',
+            f'<meta name="twitter:title" content="{title}">',
+            f'<meta name="twitter:description" content="{description}">',
+            f'<meta name="twitter:image" content="{image}">',
+            '<meta name="referrer" content="same-origin">',
+            '<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">',
+        )
+    )
+    return page.replace("</head>", f"{meta}\n</head>", 1)
 
 
 class MusicBotPublicWebUI(MusicBotWebUI):
-    """Minimal authenticated API bound exclusively to IPv4 loopback."""
+    """The internet-facing Web UI, bound to IPv4 loopback and published by Funnel."""
 
     def __init__(
         self,
         bot: Any,
         *,
         port: int = DEFAULT_PUBLIC_PORT,
-        proxy_token: str | None = None,
-        token_path: pathlib.Path | str = DEFAULT_PROXY_TOKEN_PATH,
+        admin_password_path: pathlib.Path | str = DEFAULT_PASSWORD_PATH,
+        admin_auth: AdminAuth | None = None,
     ) -> None:
-        token = proxy_token or load_or_create_proxy_token(token_path)
-        if not token:
-            raise ValueError("Public proxy token must not be empty")
-        self.proxy_token = token
         super().__init__(bot, host="127.0.0.1", port=port, auto_open=False)
+        self.admin_auth = admin_auth or AdminAuth(admin_password_path)
+        # one password check at a time: scrypt is slow on purpose, and the lock counts in order
+        self._login_lock = asyncio.Lock()
 
     def _web_requester(self, guild_id: int) -> Dict[str, Any] | None:
         # public listeners are anonymous visitors, never the bot owner
         return None
 
+    @staticmethod
+    def _is_admin(request: web.Request) -> bool:
+        return bool(request.get("musicbot_admin"))
+
+    def _status_extra(self, request: web.Request) -> Dict[str, Any]:
+        return {
+            "admin": self._is_admin(request),
+            "admin_available": self.admin_auth.configured,
+        }
+
+    def _require_admin(self, handler: Any) -> Any:
+        async def admin_only(request: web.Request) -> web.StreamResponse:
+            if not self._is_admin(request):
+                return self._error("請先登入管理模式", status=401)
+            return await handler(request)
+
+        return admin_only
+
     @web.middleware
     async def _public_security_middleware(
         self, request: web.Request, handler: Any
     ) -> web.StreamResponse:
-        supplied_proxy_token = request.headers.get("X-MusicBot-Proxy-Token", "")
-        if not supplied_proxy_token or not secrets.compare_digest(
-            supplied_proxy_token, self.proxy_token
-        ):
-            return self._error("禁止存取", status=403)
+        request["musicbot_admin"] = self.admin_auth.session_valid(
+            request.cookies.get(SESSION_COOKIE)
+        )
 
         route_status = getattr(request.match_info.route, "status", None)
         if request.method in _WRITE_METHODS and route_status != 404:
@@ -212,6 +262,13 @@ class MusicBotPublicWebUI(MusicBotWebUI):
                 request.method,
                 request.path,
             )
+            # the sign-in answers are written for visitors already, and a signed-in
+            # owner needs the real reason a setting or permission was refused
+            if (
+                response.status < 500
+                and (request.path.startswith("/api/admin/") or self._is_admin(request))
+            ):
+                return response
             return self._safe_error(response.status)
         return response
 
@@ -230,8 +287,109 @@ class MusicBotPublicWebUI(MusicBotWebUI):
 
     def create_app(self) -> web.Application:
         app = web.Application(middlewares=[self._public_security_middleware])
-        app.add_routes(public_api_routes(self))
+        admin = self._require_admin
+        app.add_routes(
+            [
+                web.get("/", self._handle_index),
+                web.get("/assets/{name}", self._handle_asset),
+                # browsers ask for this on their own; answer with the site icon instead of a 404
+                web.get("/favicon.ico", self._handle_favicon),
+                *public_api_routes(self),
+                web.post("/api/admin/login", self._handle_admin_login),
+                web.post("/api/admin/logout", self._handle_admin_logout),
+                web.get("/api/config", admin(self._handle_config)),
+                web.patch("/api/config", admin(self._handle_config_patch)),
+                web.post("/api/config/reload", admin(self._handle_config_reload)),
+                web.get("/api/logs", admin(self._handle_logs)),
+                web.get("/api/permissions", admin(self._handle_permissions)),
+                web.patch("/api/permissions", admin(self._handle_permissions_patch)),
+                web.post("/api/permissions/group", admin(self._handle_permission_group)),
+                web.post("/api/restart", admin(self._handle_restart)),
+            ]
+        )
         return app
+
+    @staticmethod
+    def _request_origin(request: web.Request) -> str:
+        host = request.host
+        scheme = "http" if is_loopback_host(host) else "https"
+        return f"{scheme}://{host}"
+
+    async def _handle_index(self, request: web.Request) -> web.StreamResponse:
+        index_file = self.asset_dir / "index.html"
+        if not index_file.is_file():
+            return self._error("Web UI assets are missing", status=500)
+        page = build_public_html(
+            index_file.read_text(encoding="utf-8"),
+            origin=self._request_origin(request),
+            admin=self._is_admin(request),
+        )
+        return web.Response(
+            text=page,
+            content_type="text/html",
+            charset="utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def _handle_favicon(self, _request: web.Request) -> web.StreamResponse:
+        return web.Response(status=302, headers={"Location": "/assets/favicon.svg"})
+
+    async def _handle_admin_login(self, request: web.Request) -> web.Response:
+        try:
+            body = await self._json_body(request)
+        except ValueError:
+            return self._error("請求內容不正確。")
+        password = body.get("password")
+        if not isinstance(password, str) or not password:
+            return self._error("請輸入管理密碼")
+
+        async with self._login_lock:
+            try:
+                self.admin_auth.check_login_allowed()
+                token = await asyncio.get_running_loop().run_in_executor(
+                    None, self.admin_auth.login, password
+                )
+            except AdminNotConfigured:
+                return web.json_response(
+                    {"ok": False, "error": "管理登入尚未啟用", "code": "not_configured"},
+                    status=403,
+                )
+            except AdminLocked as exc:
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "error": f"密碼錯太多次，請 {exc.retry_after} 秒後再試",
+                        "code": "locked",
+                        "retry_after": exc.retry_after,
+                    },
+                    status=429,
+                    headers={"Retry-After": str(exc.retry_after)},
+                )
+            except AdminWrongPassword:
+                log.warning("Public Web UI management sign-in failed")
+                return web.json_response(
+                    {"ok": False, "error": "密碼不正確", "code": "wrong_password"},
+                    status=401,
+                )
+
+        log.info("Public Web UI management sign-in succeeded")
+        response = web.json_response({"ok": True, "admin": True})
+        response.set_cookie(
+            SESSION_COOKIE,
+            token,
+            max_age=self.admin_auth.session_ttl,
+            path="/",
+            httponly=True,
+            samesite="Strict",
+            # Funnel serves HTTPS; only a direct loopback test runs on plain HTTP
+            secure=not is_loopback_host(request.host),
+        )
+        return response
+
+    async def _handle_admin_logout(self, request: web.Request) -> web.Response:
+        response = web.json_response({"ok": True, "admin": False})
+        response.del_cookie(SESSION_COOKIE, path="/")
+        return response
 
     @staticmethod
     def _playlist_sources(playlist: Any) -> list[str]:
@@ -247,7 +405,7 @@ class MusicBotPublicWebUI(MusicBotWebUI):
         return safe_sources
 
     def _playlist_can_delete(self, name: str) -> bool:
-        # The public proxy never forwards whole-playlist deletion.
+        # Visitors to the public site never delete a whole playlist.
         return False
 
     async def _handle_playlist_delete(self, request: web.Request) -> web.Response:

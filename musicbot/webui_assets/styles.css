@@ -759,6 +759,8 @@ input[type="search"]::-webkit-search-cancel-button { filter: invert(1) brightnes
 .playlist-dialog-heading p { margin: 0; color: var(--text-2); font-size: 14px; }
 .dialog-field { display: grid; gap: 8px; color: var(--text-2); font-size: 13px; font-weight: 650; }
 .dialog-field[hidden] { display: none; }
+.dialog-error { margin: 0; color: var(--danger); font-size: 13px; font-weight: 650; }
+.dialog-error[hidden] { display: none; }
 .dialog-field .select-field, .dialog-field .select-field select, .dialog-field input { width: 100%; }
 .playlist-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 /* closeDialog() sets data-closing and waits for these before the dialog really leaves the top layer */
