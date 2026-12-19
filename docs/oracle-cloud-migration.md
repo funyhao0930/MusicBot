@@ -89,15 +89,27 @@ python3 -m venv .venv
 
 做這步之前，**先停掉本機的 bot**，避免 `data/` 在複製途中被寫入。
 
+`musicbot` 帳號沒有 SSH 金鑰，所以先傳到 `ubuntu` 的暫存資料夾，再搬給 `musicbot`：
+
 ```powershell
-scp -r C:\Users\User\MusicBot\data musicbot@<公開IP>:~/MusicBot/
-scp C:\Users\User\MusicBot\config\options.ini C:\Users\User\MusicBot\config\permissions.ini C:\Users\User\MusicBot\config\aliases.json C:\Users\User\MusicBot\config\blocklist_*.txt musicbot@<公開IP>:~/MusicBot/config/
-scp -r C:\Users\User\MusicBot\config\playlists musicbot@<公開IP>:~/MusicBot/config/
+ssh -i ~/.ssh/oracle_key ubuntu@<公開IP> "mkdir -p /tmp/mb-upload/config"
+scp -i ~/.ssh/oracle_key -r C:\Users\User\MusicBot\data ubuntu@<公開IP>:/tmp/mb-upload/
+scp -i ~/.ssh/oracle_key C:\Users\User\MusicBot\config\options.ini C:\Users\User\MusicBot\config\permissions.ini C:\Users\User\MusicBot\config\aliases.json C:\Users\User\MusicBot\config\blocklist_*.txt ubuntu@<公開IP>:/tmp/mb-upload/config/
+scp -i ~/.ssh/oracle_key -r C:\Users\User\MusicBot\config\playlists ubuntu@<公開IP>:/tmp/mb-upload/config/
 ```
 
-傳完之後在主機上：
+```bash
+# 主機上（ubuntu 帳號）：搬進去、交給 musicbot、刪掉暫存
+sudo cp -rn /tmp/mb-upload/data/. /home/musicbot/MusicBot/data/      # -n：不蓋掉主機上已有的 cookies.txt
+sudo cp -r /tmp/mb-upload/config/. /home/musicbot/MusicBot/config/
+sudo chown -R musicbot:musicbot /home/musicbot/MusicBot/data /home/musicbot/MusicBot/config
+sudo rm -rf /tmp/mb-upload
+```
+
+接著換成 bot 的帳號檢查：
 
 ```bash
+sudo -iu musicbot
 cd ~/MusicBot
 chmod 600 config/options.ini
 sed -i 's/^WebUIAutoOpen = yes/WebUIAutoOpen = no/' config/options.ini   # 主機沒有螢幕
@@ -136,6 +148,7 @@ cd ~/MusicBot
 
 - 能列出格式、也能下載 → 進第 7 步。
 - 出現 `Sign in to confirm you're not a bot` → 見風險 1 的對策，解決前不要切換。
+  - **2026-12-19 實測**：Oracle IP 不帶 cookies 三首都被擋；放上 YouTube 小號的 cookies（`data/cookies.txt`，權限 600）後三首都抓得到。測試時加 `--cookies data/cookies.txt`。
 - 輸出裡**不能**出現跟 JavaScript runtime 有關的警告（例如找不到 JS runtime、JS 功能停用）。出現了就回第 2、3 步，確認 `deno --version` 跑得出來、yt-dlp 是用 `"yt-dlp[default]"` 裝的。
 - 也不能出現「yt-dlp 版本太舊」的提醒。
 
@@ -156,6 +169,7 @@ ExecStart=/home/musicbot/MusicBot/.venv/bin/python run.py --no-checks
 Restart=always
 RestartSec=10
 Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Taipei
 
 [Install]
 WantedBy=multi-user.target
@@ -166,6 +180,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable musicbot     # 先 enable，切換那一步再 start
 ```
 
+- `Environment=TZ=Asia/Taipei` 只讓 bot 用台灣時間。主機和別的服務共用時，不要改系統時區。
 - 用 `Restart=always`，不用範例檔的 `on-failure`：bot 啟動失敗時（例如開機時網路還沒好）會以 exit code 0 結束，`on-failure` 不會再把它拉起來，公開網站就跟著停了。
 - 代價是 Discord 裡的關機指令會被 systemd 重新拉起來；真的要停就用 `sudo systemctl stop musicbot`。
 - 從公開網站按的兩種重啟都能在 systemd 下回來：軟重啟在同一個程序裡重來；完整重啟在 Linux 上用 `os.execlp` 原地換掉程序，PID 不變。
@@ -217,7 +232,9 @@ sudo tailscale funnel --bg 8766           # 公開網站 → https://tangyin.<ta
 
 1. **YouTube 擋資料中心 IP（最大的風險）**：Oracle 的 IP 很容易被要求驗證。依序可試：
    - (a) 更新 yt-dlp
-   - (b) 把 YouTube cookies 匯出成 `data/` 下的 cookies 檔。程式已支援（`config.cookies_path`），但最好用一個小號，不要用主帳號。
+   - (b) 把 YouTube cookies 匯出成 `data/cookies.txt`。程式已支援（`config.cookies_path`），用小號，不要用主帳號。**目前採用這個做法，已實測可行。**
+     - 匯出方式：無痕視窗登入小號 → 同一分頁開 `https://www.youtube.com/robots.txt` → 用「Get cookies.txt LOCALLY」匯出 → 直接關掉無痕視窗（不要登出）。
+     - cookies 失效時（又出現 `Sign in to confirm`）照同樣步驟重新匯出，換掉主機上的 `data/cookies.txt` 後重啟 bot。
    - (c) 在 `YtdlpProxy` 設一個住宅代理，需要另外付費
    - 第 6 步過不了就先不要切換。
 2. **Always Free 閒置回收**：Oracle 可能回收長期低使用率的 Always Free 主機，音樂 bot 大部分時間 CPU 很低。請到你帳號的 OCI 文件查目前的規則；升級成 Pay As You Go 但只用免費額度的帳號通常不受影響。
