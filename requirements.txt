@@ -7,6 +7,9 @@ davey == 0.1.4
 pynacl == 1.5.0
 pip
 yt-dlp[default]
+# PO token plugin for yt-dlp; it talks to the bgutil provider service on 127.0.0.1:4416, which runs
+# separately on the server (docs/oracle-cloud-migration.md). Keep it on the provider's version.
+bgutil-ytdlp-pot-provider == 2.0.2
 colorlog
 colorama >= 0.4.6; sys_platform == 'win32'
 cffi --only-binary all; sys_platform == 'win32'

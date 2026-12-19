@@ -226,15 +226,33 @@ sudo tailscale funnel --bg 8766           # 公開網站 → https://tangyin.<ta
 - 備份：定期把 `config/` 與 `data/` 拉回本機（`scp -r`）
 - `sudo apt install unattended-upgrades` 自動安裝安全更新
 
+### 重新登入 YouTube 小號（cookies 失效時）
+
+在主機上開一個只有本機連得到的桌面，從自己電腦經 SSH 通道操作，登入後把 cookies 匯出給 bot。帳號密碼由你自己在畫面裡輸入。
+
+這些腳本、`bgutil-pot.service` 和 AppArmor 設定的原始檔在 repo 的 `deploy/oracle/`。主機重建時，腳本複製到 `/home/musicbot/`（擁有者 musicbot，權限 700），服務檔放 `/etc/systemd/system/`，AppArmor 檔放 `/etc/apparmor.d/musicbot-yt-chrome` 並執行 `sudo apparmor_parser -r` 載入。
+
+1. 主機上開啟登入用的瀏覽器：`sudo -iu musicbot ./yt-login-start.sh`
+   - 這會開 Xvfb 虛擬螢幕（:99）、Playwright 的 arm64 Chromium（資料夾 `~/yt-browser`，已有登入狀態就會直接是已登入）、x11vnc 和 noVNC，全部只聽 127.0.0.1。
+   - Chromium 靠 `/etc/apparmor.d/musicbot-yt-chrome` 才能在 Ubuntu 24.04 上開沙箱。Playwright 換版本後 Chromium 路徑會變（`chromium-1260`），要同步改這個檔和 `yt-login-start.sh`。
+2. 本機開通道：`ssh -i ~/.ssh/oracle_key -N -L 127.0.0.1:6080:127.0.0.1:6080 ubuntu@129.225.184.50`，瀏覽器開 `http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale`，在裡面登入小號，停在 YouTube 首頁。
+3. 主機上關掉瀏覽器並匯出：`sudo -iu musicbot ./yt-login-stop.sh`，再 `sudo -iu musicbot ./yt-login-export.sh`
+   - 匯出到 `data/cookies.new.txt`，並用它試搜尋一首，看到 `OK:` 才算成功。
+   - 不要直接用 `--cookies-from-browser chromium:~/yt-browser`：yt-dlp 會挑資料夾裡「最近修改的 Cookies 檔」，可能拿到擴充功能的而不是 `Default/Cookies`，匯出來會沒有登入 cookies。腳本已處理這個問題。
+4. 換上並重啟：`cd ~/MusicBot && cp -p data/cookies.txt data/cookies.txt.old && mv data/cookies.new.txt data/cookies.txt && sudo systemctl restart musicbot`（重啟會中斷播放）
+
 ---
 
 ## 風險與要你決定或查證的事
 
 1. **YouTube 擋資料中心 IP（最大的風險）**：Oracle 的 IP 很容易被要求驗證。依序可試：
    - (a) 更新 yt-dlp
-   - (b) 把 YouTube cookies 匯出成 `data/cookies.txt`。程式已支援（`config.cookies_path`），用小號，不要用主帳號。**目前採用這個做法，已實測可行。**
-     - 匯出方式：無痕視窗登入小號 → 同一分頁開 `https://www.youtube.com/robots.txt` → 用「Get cookies.txt LOCALLY」匯出 → 直接關掉無痕視窗（不要登出）。
-     - cookies 失效時（又出現 `Sign in to confirm`）照同樣步驟重新匯出，換掉主機上的 `data/cookies.txt` 後重啟 bot。
+   - (b) YouTube 小號的 cookies 放在 `data/cookies.txt`（程式已支援，`config.cookies_path`）。不要用主帳號。**目前採用這個做法。**
+     - 2026-12-19 起改成**在主機上登入**，不再從本機匯出。原因：本機匯出的 cookies 搬到 Oracle 用，幾小時內就失效（推測是同一個登入狀態同時從住家 IP 和機房 IP 出現，被 Google 作廢）。
+     - cookies 失效時（日誌出現 `cookies are no longer valid` 或 `Sign in to confirm`，網頁點歌出現「伺服器暫時無法處理請求」），照下面的「重新登入 YouTube 小號」做。
+   - (b2) PO token：主機上有 `bgutil-pot` 服務（bgutil 2.0.2，Deno，只開在 `127.0.0.1:4416`），yt-dlp 透過 `bgutil-ytdlp-pot-provider` 外掛向它要 PO token。單靠它過不了機房 IP 的檢查，要搭配 cookies。
+     - 程式在 `/home/musicbot/bgutil-ytdlp-pot-provider`，服務檔 `/etc/systemd/system/bgutil-pot.service`。升級時外掛（`requirements.txt`）和服務要換成同一版。
+     - 確認有在運作：`.venv/bin/python -m yt_dlp -v --cookies data/cookies.txt --simulate "ytsearch1:test"` 的輸出要有 `Generating a ... PO Token ... via bgutil HTTP server`。
    - (c) 在 `YtdlpProxy` 設一個住宅代理，需要另外付費
    - 第 6 步過不了就先不要切換。
 2. **Always Free 閒置回收**：Oracle 可能回收長期低使用率的 Always Free 主機，音樂 bot 大部分時間 CPU 很低。請到你帳號的 OCI 文件查目前的規則；升級成 Pay As You Go 但只用免費額度的帳號通常不受影響。

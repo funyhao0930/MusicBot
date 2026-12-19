@@ -1,0 +1,9 @@
+# Lets only the Playwright Chromium used to sign the MusicBot YouTube account in create user namespaces, so it can
+# run with its own sandbox on (Ubuntu 24.04 restricts unprivileged user namespaces for everything else)
+abi <abi/4.0>,
+include <tunables/global>
+
+profile musicbot-yt-chrome /home/musicbot/.cache/ms-playwright/chromium-1260/chrome-linux-arm64/chrome flags=(unconfined) {
+  userns,
+  include if exists <local/musicbot-yt-chrome>
+}
