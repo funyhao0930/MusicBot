@@ -8323,6 +8323,12 @@ class MusicBot(discord.Client):
             )
             # keep the queue in memory so the next player in this guild picks it up.
             o_player = self.players.get(o_guild.id)
+            # a player the user paused should stay paused after the reconnect.
+            was_paused = bool(
+                o_player
+                and getattr(o_player, "is_paused", False)
+                and not getattr(o_player, "paused_auto", False)
+            )
             if o_player and (o_player.current_entry or o_player.playlist.entries):
                 self._reconnect_snapshots[o_guild.id] = o_player.serialize(
                     sort_keys=True
@@ -8364,6 +8370,11 @@ class MusicBot(discord.Client):
                     )
 
                     if r_player.is_stopped:
+                        if was_paused:
+                            log.info(
+                                "Player was paused before the reconnect, restoring it paused."
+                            )
+                            r_player.start_paused = True
                         r_player.play()
 
                 except (TypeError, exceptions.PermissionsError):

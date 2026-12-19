@@ -130,6 +130,9 @@ class MusicPlayer(EventEmitter, Serializable):
         self.karaoke_mode: bool = False
         self.guild_or_net_unavailable: bool = False
         self.paused_auto: bool = False
+        # set when restoring a paused player after a voice reconnect, so the
+        # next playback starts paused instead of playing out loud.
+        self.start_paused: bool = False
 
         self._volume = bot.config.default_volume
         self._play_lock = asyncio.Lock()
@@ -620,6 +623,10 @@ class MusicPlayer(EventEmitter, Serializable):
                     "Playing %r using %r", self._source, self.voice_client
                 )
                 self.voice_client.play(self._source, after=self._playback_finished)
+                start_paused = self.start_paused
+                self.start_paused = False
+                if start_paused:
+                    self.voice_client.pause()
 
                 self._current_player = self.voice_client
 
@@ -638,6 +645,8 @@ class MusicPlayer(EventEmitter, Serializable):
                 stderr_thread.start()
 
                 self.emit("play", player=self, entry=entry)
+                if start_paused:
+                    self.pause()
 
     async def _handle_file_cleanup(self, entry: EntryTypes) -> None:
         """
