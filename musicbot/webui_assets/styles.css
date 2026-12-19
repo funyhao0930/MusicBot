@@ -910,7 +910,9 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
   .queue-panel { display: flex; padding: 18px 8px 8px; border-top: 1px solid var(--line); }
   .queue-list { overflow: visible; }
   .page-toolbar { gap: 10px; }
-  .page[data-page-panel="logs"].is-active { display: block; }
+  /* the page grows with the log box here: left at the desktop flex: 1 1 0 it measured 28px tall, the box spilled out of
+     it and the room kept under the mini player never counted, so the box's end stayed behind the player */
+  .page[data-page-panel="logs"].is-active { display: block; flex: none; min-height: auto; }
   .log-view { height: 62dvh; min-height: 280px; }
 
   .player-bar {

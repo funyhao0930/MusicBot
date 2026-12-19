@@ -140,6 +140,42 @@ function inspectInPage() {
 
   if (root.scrollWidth > vw + 1) problems.push(`頁面可以左右捲動（超出 ${root.scrollWidth - vw}px）`);
 
+  // the end of the page has to come out from under the docked bars: scroll to the bottom and look at the lowest
+  // content of the page against the top of whatever is fixed along the bottom (the mini player on a phone). The phone's
+  // log page once had its box end stuck behind the mini player with nowhere left to scroll.
+  const page = document.querySelector(".page.is-active");
+  if (page && document.getElementById("app-shell")?.dataset.page !== "dashboard") {
+    const startY = window.scrollY;
+    window.scrollTo(0, root.scrollHeight);
+    const pageY = window.scrollY;
+    let lowest = null;
+    for (const node of page.querySelectorAll("*")) {
+      if (!isShown(node) || layerOf(node)) continue;
+      // inside an inner scroller only the scroller's own box counts: its content scrolls within it
+      let clipped = false;
+      for (let up = node.parentElement; up && up !== page; up = up.parentElement) {
+        if (getComputedStyle(up).overflowY !== "visible") { clipped = true; break; }
+      }
+      if (clipped) continue;
+      const bottom = node.getBoundingClientRect().bottom;
+      if (!lowest || bottom > lowest.bottom) lowest = { node, bottom };
+    }
+    let dock = null;
+    for (const node of document.querySelectorAll("body *")) {
+      if (!isShown(node) || getComputedStyle(node).position !== "fixed") continue;
+      const box = node.getBoundingClientRect();
+      if (box.top < vh * 0.6 || box.bottom < vh - 80 || box.width < vw * 0.5) continue;   // bars along the bottom only
+      if (node.closest("#sidebar, .nav-scrim, .lumen-toaster, #toast-region, .toast")) continue;
+      if (getComputedStyle(node).pointerEvents === "none") continue;                       // the fade under the dock
+      if (!dock || box.top < dock.top) dock = { node, top: box.top };
+    }
+    if (lowest && dock && lowest.bottom > dock.top + 2) {
+      problems.push(`捲到最底時，${describe(lowest.node)} 的下緣仍被 ${describe(dock.node)} 擋住 ${Math.round(lowest.bottom - dock.top)}px`);
+    }
+    window.scrollTo(0, startY);
+    void pageY;
+  }
+
   const selector = [
     "button", "input:not([type=hidden])", "select", "textarea", "a[href]", "[role=radio]", "[role=switch]",
     "img", "h1", "h2", "h3", ".lumen-host-clock", ".time", ".np-state", "#track-meta", ".queue-count", ".playlist-tab-name", ".setting-copy strong",
