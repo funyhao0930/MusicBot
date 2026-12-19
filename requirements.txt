@@ -1,8 +1,12 @@
-pynacl
 #discord.py [voice, speed] >= 2.4.0
-discord.py [voice, speed] @ git+https://github.com/Rapptz/discord.py
+# Voice is pinned to a known-good set: discord.py f21785ac with davey 0.2.1 and
+# PyNaCl 1.6.2 joined voice and lit the speaking ring but sent no audible sound
+# (2026-12-19, Oracle ARM host). Test playback on a server before raising these.
+discord.py [voice, speed] @ git+https://github.com/Rapptz/discord.py@108e9abb5264d02056e5106fd89488ee122510f7
+davey == 0.1.4
+pynacl == 1.5.0
 pip
-yt-dlp
+yt-dlp[default]
 colorlog
 colorama >= 0.4.6; sys_platform == 'win32'
 cffi --only-binary all; sys_platform == 'win32'
