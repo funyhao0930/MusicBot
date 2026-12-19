@@ -278,10 +278,11 @@ def main(argv: list[str] | None = None) -> int:
         if not path.exists():
             print("還沒設定管理密碼，先執行 python -m musicbot.webui_admin。", file=sys.stderr)
             return 1
-        entry = read_entry_file(entry_path)
-        if args.new_entry or not entry:
+        old_entry = read_entry_file(entry_path)
+        entry = old_entry
+        if args.new_entry or not old_entry:
             entry = write_entry_file(entry_path)
-            print("已換成新的秘密入口，舊的入口已失效。")
+            print("已換成新的秘密入口，舊的入口已失效。" if old_entry else "已建立秘密入口。")
         _print_entry(entry)
         return 0
 
