@@ -51,12 +51,20 @@
 ```bash
 sudo timedatectl set-timezone Asia/Taipei
 sudo apt update && sudo apt full-upgrade -y
-sudo apt install -y python3-venv python3-dev build-essential git ffmpeg libopus0 libffi-dev libsodium-dev
+sudo apt install -y python3-venv python3-dev build-essential git ffmpeg libopus0 libffi-dev libsodium-dev unzip
 # 6GB RAM 很夠，但加 2GB swap 可以防 yt-dlp 偶爾吃記憶體
 sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 sudo useradd -m -s /bin/bash musicbot     # 用專用帳號跑，不要用 root
+
+# deno：yt-dlp 抓 YouTube 要用的 JavaScript runtime（必裝）
+curl -fsSLo /tmp/deno.zip https://github.com/denoland/deno/releases/latest/download/deno-aarch64-unknown-linux-gnu.zip
+sudo unzip -o /tmp/deno.zip -d /usr/local/bin && rm /tmp/deno.zip
+deno --version
 ```
+
+- **deno 是必裝的，不是看到警告才裝。** 沒有它，yt-dlp 只能用單一種方式抓 YouTube，那條路被擋就沒有備案，會一直 403。雲端 IP 比家裡更容易被擋，所以這裡一定要裝。
+- 裝在 `/usr/local/bin`，`musicbot` 帳號和 systemd 服務都找得到，不用另外設定 PATH。
 
 ## 3. 部署程式
 
@@ -67,7 +75,12 @@ cd ~/MusicBot && git checkout master
 python3 -m venv .venv
 .venv/bin/pip install -U pip wheel
 .venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -U "yt-dlp[default]"   # 最新版，含 deno 要跑的 YouTube 解題腳本
+.venv/bin/yt-dlp --version                   # 要是當天的最新版
 ```
+
+- yt-dlp 一定要裝最新版。舊版最容易被 YouTube 回 403。
+- `[default]` 會一併裝上 yt-dlp 交給 deno 執行的腳本；只裝 `yt-dlp` 的話，有 deno 也用不到。
 
 - discord.py 是從 GitHub 安裝的，所以主機上要有 git。
 - Ubuntu ARM 上 pynacl 有現成 wheel，通常不用自己編。
@@ -123,7 +136,8 @@ cd ~/MusicBot
 
 - 能列出格式、也能下載 → 進第 7 步。
 - 出現 `Sign in to confirm you're not a bot` → 見風險 1 的對策，解決前不要切換。
-- 新版 yt-dlp 抓 YouTube 可能要外部 JS runtime（例如 deno，有 aarch64 版本）。看到相關警告時，依 yt-dlp 當下的說明安裝。
+- 輸出裡**不能**出現跟 JavaScript runtime 有關的警告（例如找不到 JS runtime、JS 功能停用）。出現了就回第 2、3 步，確認 `deno --version` 跑得出來、yt-dlp 是用 `"yt-dlp[default]"` 裝的。
+- 也不能出現「yt-dlp 版本太舊」的提醒。
 
 ## 7. systemd 服務
 
@@ -168,7 +182,7 @@ sudo tailscale funnel --bg 8766           # 公開網站 → https://tangyin.<ta
 - **到 Tailscale 後台對這台機器按「Disable key expiry」**【你】。機器金鑰預設大約 180 天過期，過期時網址不變，但會連不上。
 - 網址只跟機器名稱和 tailnet 名稱有關。重啟 bot、重開主機、換 IP 都不會變。
 - **只把 8766 放上 Funnel，8765 絕對不要。** 8765 是沒有登入的本機版。
-- 管理功能直接在公開網站上用：按導覽列的「管理」（鑰匙圖示），輸入密碼就會出現設定、權限、日誌，重啟按鈕在設定頁，登出也在設定頁。
+- 管理功能直接在公開網站上用：打開第 5 步印出的秘密入口（公開網址加上 `/<入口>`），輸入密碼就會出現設定、權限、日誌。重啟按鈕在設定頁，登出也在設定頁。網站上沒有登入按鈕。
 - 想用完全不經網路的本機版時，開 SSH tunnel：`ssh -L 8765:127.0.0.1:8765 musicbot@<IP>`，再開 `http://127.0.0.1:8765`。
 
 ## 9. 切換（同一個 Discord Token 不能兩邊同時上線）
@@ -178,7 +192,7 @@ sudo tailscale funnel --bg 8766           # 公開網站 → https://tangyin.<ta
 3. Discord：叫 bot 進語音頻道放一首，確認有聲音（測 libopus 與 ffmpeg）【你】
 4. 用手機網路（不要用主機本身）打開 `https://tangyin.<tailnet>.ts.net` 【你】
    - 播放器狀態要跟 Discord 一致
-   - 按「管理」登入一次，確認設定頁打得開
+   - 用秘密入口登入一次，確認設定頁打得開；再開一次 `https://tangyin.<tailnet>.ts.net/admin`，要看到「找不到此功能」
    - 在設定頁按一次「軟重啟」和一次「完整重啟」，兩次都要在一分鐘內自己連回來
    - 在主機上 curl 自己的 Funnel 網址可能遇到 hairpin 而失敗，那不代表壞掉
 5. 本機 Tailscale 的 `msi` 停掉 Funnel（`tailscale funnel reset`），讓舊網址失效 【你】
@@ -190,7 +204,9 @@ sudo tailscale funnel --bg 8766           # 公開網站 → https://tangyin.<ta
 
 - 更新程式：`cd ~/MusicBot && git pull && .venv/bin/pip install -U -r requirements.txt && sudo systemctl restart musicbot`
   - 也可以在公開網站登入管理後，從設定頁按「完整重啟」。但 `git pull` 還是要 SSH 進去做。
-- 單獨更新 yt-dlp：`.venv/bin/pip install -U yt-dlp`。YouTube 常改版，抓不到歌時先做這個。
+- 單獨更新 yt-dlp：`.venv/bin/pip install -U "yt-dlp[default]"`，再 `sudo systemctl restart musicbot`。YouTube 常改版，抓不到歌時先做這個。
+  - 一定要重啟 bot：bot 執行中換版本，新舊程式碼會混在一起。
+- 更新 deno：`sudo deno upgrade`。yt-dlp 更新後說 deno 版本太舊時做這個。
 - 看日誌：公開網站管理模式的「日誌」頁，或 `journalctl -u musicbot -n 200`
 - 備份：定期把 `config/` 與 `data/` 拉回本機（`scp -r`）
 - `sudo apt install unattended-upgrades` 自動安裝安全更新
