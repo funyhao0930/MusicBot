@@ -20,8 +20,8 @@
   var SPAN = 3000, DUR = 1700;
   var reduce = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   var SHEETS = from === "3"
-    ? ["/assets/legacy-2.css?v=1", "/assets/legacy-3.css?v=1", "/assets/legacy-3-glass.css?v=1"]
-    : ["/assets/legacy-2.css?v=1"];
+    ? ["/assets/legacy-2.css?v=2", "/assets/legacy-3.css?v=2", "/assets/legacy-3-glass.css?v=1"]
+    : ["/assets/legacy-2.css?v=2"];
   // the same selectors find a block in the live page and in the frozen copy
   var UNITS = [
     { key: "brand", sel: ".brand" },

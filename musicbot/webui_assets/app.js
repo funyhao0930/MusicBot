@@ -82,6 +82,7 @@ const PIXEL_ICONS = {
   trash: ["...........", "....###....", ".#########.", "...........", "..#.#.#.#..", "..#.#.#.#..", "..#.#.#.#..", "..#.#.#.#..", "..#.#.#.#..", "...#####...", "..........."],
   grip: ["...........", "...........", "....#.#....", "...........", "....#.#....", "...........", "....#.#....", "...........", "....#.#....", "...........", "..........."],
   down: ["...........", "...........", "...........", "..#.....#..", "...#...#...", "....#.#....", ".....#.....", "...........", "...........", "...........", "..........."],
+  menu: ["...........", "...........", ".#########.", "...........", "...........", ".#########.", "...........", "...........", ".#########.", "...........", "..........."],
 };
 
 function pixelIconMarkup(name) {
@@ -2184,6 +2185,103 @@ function isCompactLayout() {
   return Boolean(window.matchMedia?.(COMPACT_QUERY)?.matches);
 }
 
+// ---------- Phone menu: the sidebar slides in from the left (styles-lumen.css) ----------
+// On a phone the sidebar (brand, page nav, night / day, status) is a drawer behind the menu button in the top bar, so
+// the home screen keeps its height for the cover and the transport. While it is open the rest of the page leaves the
+// tab order; a page pick, a tap on the dimmed page, a swipe back toward the edge, Escape or the phone's back gesture
+// closes it (opening pushes a history entry, as the queue drawer does).
+const NAV_BACKGROUND = [".main", ".player-bar", ".queue-panel"];
+const NAV_SWIPE_CLOSE = 64;
+
+function isNavOpen() {
+  return Boolean($("#app-shell")?.classList?.contains?.("is-nav-open"));
+}
+
+// the native menu button is the twin of a glass one (lumen-bridge.js) once the design system is up; focus what is shown
+function focusNavToggle() {
+  const toggle = $("#nav-toggle");
+  const host = toggle?.nextElementSibling;
+  const glass = host?.classList?.contains?.("lumen-host") ? host.querySelector?.("button") : null;
+  (glass || toggle)?.focus?.({ preventScroll: true });
+}
+
+function setNavOpen(open, { restoreFocus = true, fromHistory = false } = {}) {
+  const shell = $("#app-shell");
+  if (!shell?.classList) return;
+  const next = Boolean(open) && isCompactLayout();
+  if (next === isNavOpen()) return;
+  if (next) {
+    if (isQueueOpen()) setQueueOpen(false);
+    if (isPlayerOpen()) setPlayerOpen(false);
+  }
+  shell.classList.toggle("is-nav-open", next);
+  if (next && !fromHistory) globalThis.history?.pushState?.({ navDrawer: true }, "");
+  if (!next && !fromHistory && globalThis.history?.state?.navDrawer) globalThis.history.back();
+  NAV_BACKGROUND.forEach(selector => { const node = $(selector); if (node) node.inert = next; });
+  const toggle = $("#nav-toggle");
+  toggle?.setAttribute?.("aria-expanded", String(next));
+  toggle?.setAttribute?.("aria-label", next ? "關閉選單" : "打開選單");
+  const sidebar = $("#sidebar");
+  if (next) {
+    // the lit page takes focus, so a keyboard lands in the menu; the glass looks again once the drawer is in place
+    // (the glass tab first: the native .nav-item stays in the DOM, hidden, as its twin)
+    requestAnimationFrame(() => {
+      const lit = sidebar?.querySelector?.('[role="radio"][aria-checked="true"]') || sidebar?.querySelector?.(".nav-item.is-active");
+      lit?.focus?.({ preventScroll: true });
+    });
+    setTimeout(() => window.dispatchEvent?.(new Event("resize")), 540);
+  } else if (restoreFocus) {
+    focusNavToggle();
+  }
+}
+
+function setupNavDrawer() {
+  $("#nav-toggle")?.addEventListener?.("click", () => setNavOpen(!isNavOpen()));
+  $("#nav-scrim")?.addEventListener?.("click", () => setNavOpen(false));
+  const sidebar = $("#sidebar");
+  if (!sidebar?.addEventListener) return;
+  // picking a page closes the menu, the page already shown included (its glass tab sends no change for that)
+  sidebar.addEventListener("click", event => {
+    if (isNavOpen() && event.target?.closest?.('[role="radio"], .nav-item')) setNavOpen(false, { restoreFocus: false });
+  });
+  // the drawer follows a finger dragging it back toward the left edge; let go past the line and it closes
+  let swipe = null;
+  sidebar.addEventListener("pointerdown", event => {
+    if (!isNavOpen() || event.pointerType === "mouse") return;
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, live: false };
+  });
+  sidebar.addEventListener("pointermove", event => {
+    if (!swipe || event.pointerId !== swipe.id) return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    if (!swipe.live) {
+      // a vertical move is the drawer scrolling
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; }
+      if (dx > -10) return;
+      swipe.live = true;
+      sidebar.classList.add("is-dragging");
+    }
+    swipe.dx = Math.min(0, dx);
+    sidebar.style.setProperty("--nav-drag", `${swipe.dx}px`);
+  });
+  const endSwipe = (event, cancelled) => {
+    if (!swipe || event.pointerId !== swipe.id) return;
+    const { live, dx } = swipe;
+    swipe = null;
+    if (!live) return;
+    sidebar.classList.remove("is-dragging");
+    sidebar.style.removeProperty("--nav-drag");
+    if (!cancelled && dx < -NAV_SWIPE_CLOSE) setNavOpen(false, { restoreFocus: false });
+  };
+  sidebar.addEventListener("pointerup", event => endSwipe(event, false));
+  sidebar.addEventListener("pointercancel", event => endSwipe(event, true));
+  window.addEventListener?.("popstate", () => { if (isNavOpen()) setNavOpen(false, { fromHistory: true }); });
+  // grown to a desktop the sidebar is a column again
+  window.matchMedia?.(COMPACT_QUERY)?.addEventListener?.("change", event => {
+    if (!event.matches) setNavOpen(false, { restoreFocus: false });
+  });
+}
+
 // ---------- Resizable panels: the sidebar and the queue widen or narrow from the gaps beside the main panel ----------
 const PANEL_LAYOUT_KEY = "musicbot.panelWidths";
 const SIDEBAR_RAIL_QUERY = "(max-width: 1099px)";
@@ -2641,6 +2739,7 @@ function isTypingTarget(target) {
 function handleShortcut(event) {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
   if ($("#queue-playlist-dialog")?.open || $("#confirm-dialog")?.open) return;
+  if (event.key === "Escape" && isNavOpen()) { setNavOpen(false); return; }
   if (event.key === "Escape" && isPlayerOpen()) { setPlayerOpen(false); return; }
   if (event.key === "Escape" && isQueueOpen()) { setQueueOpen(false); return; }
   const target = event.target;
@@ -2664,6 +2763,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $$(".nav-item").forEach(button => button.addEventListener("click", () => {
     switchPage(button.dataset.page);
   }));
+  setupNavDrawer();
   $("#admin-login-form")?.addEventListener("submit", submitAdminLogin);
   $("#admin-login-cancel")?.addEventListener("click", () => closeDialog($("#admin-login-dialog")));
   setupDialogDismiss($("#admin-login-dialog"), "");

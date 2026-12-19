@@ -762,3 +762,6 @@ html.is-theme-fading .lg-theme-switch { view-transition-name: ui-theme-switch; }
 html.is-theme-fading::view-transition-group(ui-theme-switch),
 html.is-theme-fading::view-transition-new(ui-theme-switch) { animation: none; }
 html.is-theme-fading::view-transition-old(ui-theme-switch) { display: none; }
+
+/* the phone menu button and its backdrop came after this look: the old page never shows them */
+:host .nav-toggle, :host .nav-scrim { display: none !important; }

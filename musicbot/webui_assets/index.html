@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/assets/styles.css?v=27">
   <link rel="stylesheet" href="/assets/lumen.css?v=4">
   <link rel="stylesheet" href="/assets/styles-v3.css?v=13">
-  <link rel="stylesheet" href="/assets/styles-lumen.css?v=29">
+  <link rel="stylesheet" href="/assets/styles-lumen.css?v=30">
   <script>
     /* 3.1 is the only interface; each browser keeps its own night / day theme, applied before the first paint.
        A browser that has not seen 3.1 yet first shows the look it had (2.0 or 3.0) and upgrades from it (lumen-upgrade.js);
@@ -31,7 +31,7 @@
 <body>
   <!-- Interface icons follow the Lucide set (ISC License); transport glyphs are drawn for this app. -->
   <div class="app-shell" id="app-shell" data-page="dashboard">
-    <aside class="sidebar panel" aria-label="主要導覽">
+    <aside class="sidebar panel" id="sidebar" aria-label="主要導覽">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
         <div class="brand-copy">
@@ -76,6 +76,8 @@
         </div>
       </div>
     </aside>
+    <!-- phones: the sidebar is a drawer behind the menu button; this dims the page under it and closes it on a tap -->
+    <div class="nav-scrim" id="nav-scrim" aria-hidden="true"></div>
 
     <div class="panel-resizer" data-resize="sidebar" role="separator" aria-orientation="vertical" aria-label="調整側邊欄寬度" title="拖曳調整寬度，雙擊還原" tabindex="0"></div>
 
@@ -83,6 +85,9 @@
       <div class="ambient np-backdrop" id="np-backdrop" aria-hidden="true"><span class="ambient-layer is-active"></span><span class="ambient-layer"></span></div>
 
       <header class="topbar">
+        <button class="icon-button nav-toggle" id="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="打開選單" title="選單">
+          <svg data-px="menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
+        </button>
         <h1 id="page-title">今晚播什麼？</h1>
         <div class="topbar-actions">
           <label class="server-select">
@@ -410,10 +415,10 @@
   </div>
 
   <!-- the upgrade overlay goes up first, while the design system (1.8 MB) is still loading -->
-  <script src="/assets/lumen-upgrade.js?v=5" defer></script>
+  <script src="/assets/lumen-upgrade.js?v=6" defer></script>
   <script src="/assets/lumen.js?v=5" defer></script>
   <script src="/assets/lumen-bundle.js?v=1" defer></script>
-  <script src="/assets/lumen-bridge.js?v=7" defer></script>
-  <script src="/assets/app.js?v=46" defer></script>
+  <script src="/assets/lumen-bridge.js?v=8" defer></script>
+  <script src="/assets/app.js?v=47" defer></script>
 </body>
 </html>

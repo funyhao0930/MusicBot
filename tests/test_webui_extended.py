@@ -359,7 +359,10 @@ class WebUIExtendedAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('id="volume-icon"', html)
         self.assertIn('aria-pressed="false"', html)
         self.assertIn('/assets/styles.css?v=27', html)
-        self.assertIn('/assets/app.js?v=46', html)
+        self.assertIn('/assets/app.js?v=47', html)
+        # phones open the sidebar as a drawer from the top bar's menu button
+        self.assertIn('id="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false"', html)
+        self.assertIn('id="nav-scrim"', html)
 
         response = await self.client.get("/assets/styles.css")
         self.assertEqual(response.status, 200)
@@ -802,9 +805,9 @@ const response = (ok, payload) => ({
         self.assertIn("function scan(node)", bridge)
         self.assertIn("function watchPage()", bridge)
         self.assertIn("function sweep()", bridge)
-        # the page nav: a column in the sidebar, the floating tab bar on phones (on its own glass card)
-        self.assertIn('orientation: phone.matches ? "horizontal" : "vertical"', bridge)
-        self.assertIn('backdrop(host, "tabbar"', bridge)
+        # the page nav: a column in the sidebar, which a phone opens as the menu drawer (no tab bar docked at the bottom)
+        self.assertIn('orientation: "vertical"', bridge)
+        self.assertNotIn('backdrop(host, "tabbar"', bridge)
         # a new toast replaces the one before; the glass looks again after a page switch
         self.assertIn("L.toast.dismiss(lastToast)", bridge)
         self.assertIn("function refreshGlassOnPageSwitch()", bridge)
@@ -837,12 +840,14 @@ const response = (ok, payload) => ({
         self.assertIn('h("span", { key: icon, className: "lumen-pp" }', bridge)
         self.assertIn("@keyframes lumen-dot-in", lumen_css)
         self.assertNotIn("transition: scale", lumen_css)
-        # the phone dock: the queue drawer on the bottom edge, the transport above it, the page nav as a row of chips
-        # above the transport (lifted there from its spot above the mini player); the backdrop follows the spring
+        # the phone dock: the queue drawer on the bottom edge and the transport above it; the page nav is not docked
+        # there any more but lives in the sidebar, which slides in from the left behind the top bar's menu button
         self.assertIn('[data-ui="3"] .queue-scrim { animation: none; }', lumen_css)
         self.assertIn("--bottom-ui: env(safe-area-inset-bottom);", lumen_css)
-        self.assertIn("translate: 0 calc(-1 * var(--nav-lift, 0px));", lumen_css)
-        self.assertIn(".lumen-host-nav > .lumen-backdrop { display: none; }", lumen_css)
+        self.assertNotIn("--nav-lift", lumen_css)
+        self.assertIn('[data-ui="3"] .app-shell.is-nav-open .sidebar {', lumen_css)
+        self.assertIn(".app-shell.is-nav-open .nav-scrim { pointer-events: auto; opacity: 1; }", lumen_css)
+        self.assertIn("@media (min-width: 861px) { .nav-toggle, .nav-toggle + .lumen-host, .nav-scrim { display: none; } }", lumen_css)
         self.assertIn(".lumen-host-theme .lumen-toggle-sm { --w: 64px;", lumen_css)
 
         response = await self.client.get("/assets/lumen-upgrade.js")

@@ -447,19 +447,15 @@
     }, { alsoHide: [wrapper], watch: select, observe: { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] } });
   }
 
-  /* ---------- the page nav: GlassTabs (a column in the sidebar, the floating tab bar on phones) ---------- */
+  /* ---------- the page nav: GlassTabs, a column in the sidebar (on a phone the sidebar is the menu drawer) ---------- */
   function bridgeNav() {
     var nav = document.getElementById("main-nav");
     if (!nav) return;
     var host = hostAfter(nav, "nav");
-    var phone = window.matchMedia ? window.matchMedia("(max-width: 860px)") : { matches: false };
-    // the tabs render into their own span so the phone tab bar can lay a GlassCard under them in the same host
     var tabs = document.createElement("span");
     tabs.className = "lumen-nav-tabs";
-    // the card refracts the page behind the bar, not the tabs on top of it (the tabs' own lens skips them too)
-    tabs.setAttribute("data-glass-skip", "");
     host.appendChild(tabs);
-    var entry = twin(nav, tabs, function () {
+    twin(nav, tabs, function () {
       var items = Array.prototype.filter.call(nav.querySelectorAll(".nav-item"), function (item) {
         return !item.hidden && !item.matches('html[data-mode="public"] [data-local-only]');
       });
@@ -468,8 +464,8 @@
         "aria-label": nav.closest("[aria-label]") ? nav.closest("[aria-label]").getAttribute("aria-label") : "主要導覽",
         value: active ? active.dataset.page : null,
         size: "md",
-        // a column in the sidebar; the phone tab bar runs across (arrow keys follow the direction)
-        orientation: phone.matches ? "horizontal" : "vertical",
+        // a column in the sidebar and in the phone's menu drawer alike (arrow keys go up and down)
+        orientation: "vertical",
         className: "lumen-nav",
         onValueChange: function (page) {
           var item = nav.querySelector('.nav-item[data-page="' + page + '"]');
@@ -484,14 +480,11 @@
         }),
       });
     }, { observe: { attributes: true, subtree: true, attributeFilter: ["class", "hidden"] } });
-    if (phone.addEventListener) phone.addEventListener("change", function () { notify(entry); });
-    // the floating tab bar sits on real glass over the page; in the sidebar the tabs need none (CSS hides the card)
-    backdrop(host, "tabbar", { className: "lumen-backdrop-card rounded-full" }, true);
   }
 
   /* the glass caches what it saw behind itself and paints it again only when something scrolls; after a page switch
      the old page stays in that picture, so once the new page has faded in, report a scroll from it: every glass inside
-     it or over it (the phone tab bar and mini player) looks again */
+     it or over it (the phone mini player) looks again */
   function refreshGlassOnPageSwitch() {
     var shell = document.getElementById("app-shell");
     if (!shell || typeof MutationObserver !== "function") return;

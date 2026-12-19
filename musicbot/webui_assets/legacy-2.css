@@ -1152,3 +1152,6 @@ html[data-ui-oldie] .app-shell { opacity: 0; animation: oldie-failsafe 1ms 8s fo
   .track-title-viewport.is-overflowing { -webkit-mask-image: none; mask-image: none; }
   .track-title-viewport.is-overflowing h2 { width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: center; animation: none !important; transform: none !important; }
 }
+
+/* the phone menu button and its backdrop came after this look: the old page never shows them */
+:host .nav-toggle, :host .nav-scrim { display: none !important; }
