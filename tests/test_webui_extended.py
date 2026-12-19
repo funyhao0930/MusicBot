@@ -2077,6 +2077,18 @@ const run = code => vm.runInContext(code, context);
         self.assertEqual(response.status, 200)
         self.assertEqual(len(self.player.playlist.entries), 1)
 
+    async def test_queue_add_failure_logs_the_reason(self):
+        # the public site only shows visitors a generic error, so the log has to keep why yt-dlp refused
+        self.bot.downloader.fail_queries.add("blocked song")
+        with self.assertLogs("musicbot.webui", level="WARNING") as captured:
+            response = await self.client.post(
+                "/api/queue/add",
+                json={"guild_id": 1, "query": "blocked song"},
+                headers=self._headers(),
+            )
+        self.assertEqual(response.status, 502)
+        self.assertIn("metadata lookup failed", "\n".join(captured.output))
+
     async def test_playlist_queue_add_imports_every_track_in_playlist_order(self):
         self.bot.playlist_mgr.playlists["default"].data = [
             "first track",

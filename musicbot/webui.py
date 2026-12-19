@@ -675,6 +675,9 @@ class MusicBotWebUI:
         except LookupError as exc:
             return self._error(str(exc), status=404)
         except Exception as exc:
+            # the public site shows visitors a generic error, so the reason (often yt-dlp refused by YouTube, such
+            # as expired cookies) has to reach the log or nobody can tell why adding failed
+            log.warning("Web UI could not add track: %s", exc)
             return self._error(f"Unable to add this track: {exc}", status=502)
 
         return web.json_response(
@@ -1012,6 +1015,9 @@ class MusicBotWebUI:
         except LookupError as exc:
             return self._error(str(exc), status=404)
         except Exception as exc:
+            # the public site shows visitors a generic error, so the reason (often yt-dlp refused by YouTube, such
+            # as expired cookies) has to reach the log or nobody can tell why adding failed
+            log.warning("Web UI could not add playlist: %s", exc)
             return self._error(f"Unable to add this playlist: {exc}", status=502)
 
         return web.json_response(
@@ -1059,6 +1065,9 @@ class MusicBotWebUI:
         except LookupError as exc:
             return self._error(str(exc), status=404)
         except Exception as exc:
+            # the public site shows visitors a generic error, so the reason (often yt-dlp refused by YouTube, such
+            # as expired cookies) has to reach the log or nobody can tell why adding failed
+            log.warning("Web UI could not add selected tracks: %s", exc)
             return self._error(f"Unable to add selected tracks: {exc}", status=502)
 
         return web.json_response(
