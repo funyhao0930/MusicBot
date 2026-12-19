@@ -243,7 +243,7 @@ class WebUIDataTests(unittest.TestCase):
         self.assertIsNone(local._web_requester(1))
 
         bot.config.owner_id = 42
-        public = MusicBotPublicWebUI(bot, port=8766, proxy_token="token")
+        public = MusicBotPublicWebUI(bot, port=8766)
         self.assertIsNone(public._web_requester(1))
 
 

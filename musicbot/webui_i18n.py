@@ -358,12 +358,12 @@ CONFIG_OPTION_TRANSLATIONS: Dict[str, OptionTranslation] = {
         "MusicBot 啟動時自動開啟本機瀏覽器控制中心。",
     ),
     "WebUIPublicEnabled": (
-        "啟用公開代理 API",
-        "啟用僅供 HTTPS 代理使用、受權杖保護的本機 API。",
+        "啟用公開網頁",
+        "在本機連接埠提供公開網頁，交給 Tailscale Funnel 發布；管理頁面需要管理密碼。",
     ),
     "WebUIPublicPort": (
-        "公開代理 API 連接埠",
-        "受權杖保護的本機 API 所使用的 TCP 連接埠。",
+        "公開網頁連接埠",
+        "公開網頁在本機監聽的 TCP 連接埠，Funnel 轉到這裡。",
     ),
 }
 

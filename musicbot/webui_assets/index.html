@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#08090b">
   <title>糖音機 控制中心</title>
   <link rel="preload" href="/assets/instrument-sans-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/assets/styles.css?v=26">
+  <link rel="stylesheet" href="/assets/styles.css?v=27">
   <link rel="stylesheet" href="/assets/lumen.css?v=4">
   <link rel="stylesheet" href="/assets/styles-v3.css?v=13">
   <link rel="stylesheet" href="/assets/styles-lumen.css?v=29">
@@ -171,6 +171,7 @@
             <span class="toolbar-count" id="settings-count">載入中</span>
           </div>
           <div class="header-actions">
+            <button class="button secondary" id="admin-logout" type="button" hidden>登出管理</button>
             <button class="button secondary" id="reload-config" type="button">重新載入</button>
             <button class="button secondary" id="restart-soft" type="button">軟重啟</button>
             <button class="button danger" id="restart-full" type="button">完整重啟</button>
@@ -385,6 +386,25 @@
       </div>
     </form>
   </dialog>
+  <!-- the public site's management sign-in, served only at the secret entry path: the bot checks the password and keeps the session in an HttpOnly cookie -->
+  <dialog class="playlist-dialog" id="admin-login-dialog" aria-labelledby="admin-login-title" aria-describedby="admin-login-hint" closedby="any">
+    <form id="admin-login-form" method="dialog">
+      <div class="playlist-dialog-heading">
+        <h2 id="admin-login-title">管理登入</h2>
+        <p id="admin-login-hint">輸入管理密碼，解鎖設定、權限、日誌與重啟。</p>
+      </div>
+      <input type="text" name="username" autocomplete="username" value="糖音機管理" hidden>
+      <label class="dialog-field" for="admin-password">
+        <span>管理密碼</span>
+        <input id="admin-password" name="password" type="password" maxlength="256" autocomplete="current-password" required>
+      </label>
+      <p class="dialog-error" id="admin-login-error" role="alert" hidden></p>
+      <div class="playlist-dialog-actions">
+        <button class="button secondary" id="admin-login-cancel" type="button">取消</button>
+        <button class="button primary" id="admin-login-submit" type="submit">登入</button>
+      </div>
+    </form>
+  </dialog>
   <div class="reconnect-layer" id="reconnect-layer" hidden>
     <div class="reconnect-card"><img class="meme-reconnect" src="/assets/meme-hey.webp" alt="燈歪頭問：hey?" loading="lazy" decoding="async"><div class="spinner"></div><strong>正在重新連線</strong><p>控制台暫時失去 糖音機 回應。</p></div>
   </div>
@@ -394,6 +414,6 @@
   <script src="/assets/lumen.js?v=5" defer></script>
   <script src="/assets/lumen-bundle.js?v=1" defer></script>
   <script src="/assets/lumen-bridge.js?v=7" defer></script>
-  <script src="/assets/app.js?v=44" defer></script>
+  <script src="/assets/app.js?v=46" defer></script>
 </body>
 </html>

@@ -10,6 +10,15 @@ from aiohttp.test_utils import TestClient, TestServer
 from tests.test_webui import _FakePlayer
 
 
+def _no_password_auth(case):
+    """An AdminAuth pointed at an empty temporary folder: no management password set."""
+    from musicbot.webui_admin import AdminAuth
+
+    folder = tempfile.TemporaryDirectory()
+    case.addCleanup(folder.cleanup)
+    return AdminAuth(pathlib.Path(folder.name) / "webui-admin.password")
+
+
 class PublicRouteDefinitionTests(unittest.TestCase):
     def test_webui_exports_the_public_route_contract(self) -> None:
         from musicbot import webui
@@ -64,7 +73,6 @@ class PublicRouteDefinitionTests(unittest.TestCase):
 
 
 class PublicPlaylistAPITests(unittest.IsolatedAsyncioTestCase):
-    proxy_token = "proxy-token-for-tests"
 
     async def asyncSetUp(self) -> None:
         from musicbot.webui_public import MusicBotPublicWebUI
@@ -90,16 +98,13 @@ class PublicPlaylistAPITests(unittest.IsolatedAsyncioTestCase):
             network_outage=False,
             latency=0.01,
         )
-        self.ui = MusicBotPublicWebUI(bot, port=8766, proxy_token=self.proxy_token)
+        self.ui = MusicBotPublicWebUI(bot, port=8766, admin_auth=_no_password_auth(self))
         self.client = TestClient(TestServer(self.ui.create_app()))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
 
     def _headers(self):
-        return {
-            "X-MusicBot-Proxy-Token": self.proxy_token,
-            "X-MusicBot-CSRF": self.ui.csrf_token,
-        }
+        return {"X-MusicBot-CSRF": self.ui.csrf_token}
 
     async def test_track_delete_uses_the_index_the_public_page_showed(self) -> None:
         listing = await (
@@ -152,7 +157,6 @@ class PublicPlaylistAPITests(unittest.IsolatedAsyncioTestCase):
 
 
 class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
-    proxy_token = "proxy-token-for-tests"
 
     def _bot(self):
         guild = SimpleNamespace(id=1, name="測試伺服器", unavailable=False)
@@ -184,79 +188,53 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
             self.fail(f"public Web UI module is missing: {exc}")
         return MusicBotPublicWebUI
 
-    async def _start_client(self, ui_class=None):
+    async def _start_client(self, ui_class=None, admin_auth=None):
         bot, player = self._bot()
         cls = ui_class or self._public_class()
-        ui = cls(bot, port=8766, proxy_token=self.proxy_token)
+        ui = cls(bot, port=8766, admin_auth=admin_auth or _no_password_auth(self))
         client = TestClient(TestServer(ui.create_app()))
         await client.start_server()
         self.addAsyncCleanup(client.close)
         return ui, client, player
 
-    def _proxy_headers(self):
-        return {"X-MusicBot-Proxy-Token": self.proxy_token}
-
     async def test_public_server_is_fixed_to_loopback_and_default_port(self) -> None:
         bot, _player = self._bot()
-        ui = self._public_class()(bot, proxy_token=self.proxy_token)
+        ui = self._public_class()(bot, admin_auth=_no_password_auth(self))
 
         self.assertEqual(ui.host, "127.0.0.1")
         self.assertEqual(ui.port, 8766)
 
-    async def test_every_public_request_requires_the_proxy_token(self) -> None:
+    async def test_public_reads_need_no_token(self) -> None:
         _ui, client, _player = await self._start_client()
 
-        missing = await client.get("/api/status")
-        wrong = await client.get(
-            "/api/status",
-            headers={"X-MusicBot-Proxy-Token": "wrong"},
-        )
-        accepted = await client.get(
-            "/api/status",
-            headers=self._proxy_headers(),
-        )
+        response = await client.get("/api/status")
+        payload = await response.json()
 
-        self.assertEqual(missing.status, 403)
-        self.assertEqual(wrong.status, 403)
-        self.assertEqual(accepted.status, 200)
+        self.assertEqual(response.status, 200)
+        # visitors are not even told that a management sign-in exists
+        self.assertNotIn("admin", payload)
+        self.assertNotIn("admin_available", payload)
 
-    async def test_public_write_requires_proxy_token_and_existing_csrf(self) -> None:
+    async def test_public_write_requires_the_csrf_token(self) -> None:
         ui, client, player = await self._start_client()
         body = {"guild_id": 1, "action": "pause"}
 
-        no_csrf = await client.post(
-            "/api/player/action",
-            json=body,
-            headers=self._proxy_headers(),
-        )
-        wrong_proxy = await client.post(
-            "/api/player/action",
-            json=body,
-            headers={
-                "X-MusicBot-Proxy-Token": "wrong",
-                "X-MusicBot-CSRF": ui.csrf_token,
-            },
+        no_csrf = await client.post("/api/player/action", json=body)
+        wrong = await client.post(
+            "/api/player/action", json=body, headers={"X-MusicBot-CSRF": "wrong"}
         )
         accepted = await client.post(
-            "/api/player/action",
-            json=body,
-            headers={
-                **self._proxy_headers(),
-                "X-MusicBot-CSRF": ui.csrf_token,
-            },
+            "/api/player/action", json=body, headers={"X-MusicBot-CSRF": ui.csrf_token}
         )
 
         self.assertEqual(no_csrf.status, 403)
-        self.assertEqual(wrong_proxy.status, 403)
+        self.assertEqual(wrong.status, 403)
         self.assertEqual(accepted.status, 200)
         self.assertEqual(player.calls, ["pause"])
 
     async def test_public_queue_rejects_internal_and_unapproved_urls(self) -> None:
         ui, client, _player = await self._start_client()
-        headers = {
-            **self._proxy_headers(),
-            "X-MusicBot-CSRF": ui.csrf_token,
-        }
+        headers = {"X-MusicBot-CSRF": ui.csrf_token}
 
         for query in (
             "http://127.0.0.1:8765/api/config",
@@ -287,6 +265,9 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             routes,
             {
+                ("GET", "/"),
+                ("GET", "/assets/{name}"),
+                ("GET", "/favicon.ico"),
                 ("GET", "/api/status"),
                 ("GET", "/api/guilds"),
                 ("GET", "/api/player"),
@@ -305,19 +286,68 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
                 ("DELETE", "/api/playlists/{name}/{index}"),
                 ("POST", "/api/playlists/{name}/queue"),
                 ("POST", "/api/playlists/{name}/tracks"),
+                # the secret sign-in entry; every other single-segment path is a 404
+                ("*", "/{entry}"),
+                ("POST", "/api/admin/logout"),
+                # management: answers only to a signed-in browser
+                ("GET", "/api/config"),
+                ("PATCH", "/api/config"),
+                ("POST", "/api/config/reload"),
+                ("GET", "/api/logs"),
+                ("GET", "/api/permissions"),
+                ("PATCH", "/api/permissions"),
+                ("POST", "/api/permissions/group"),
+                ("POST", "/api/restart"),
             },
         )
 
-    async def test_private_local_endpoints_are_not_found_publicly(self) -> None:
-        _ui, client, _player = await self._start_client()
-        headers = self._proxy_headers()
+    async def test_management_endpoints_look_missing_to_visitors(self) -> None:
+        ui, client, _player = await self._start_client()
+        headers = {"X-MusicBot-CSRF": ui.csrf_token}
+        missing = await client.get("/api/no-such-thing")
+        missing_body = await missing.json()
 
         for path in ("/api/config", "/api/permissions", "/api/logs"):
-            response = await client.get(path, headers=headers)
+            response = await client.get(path)
             self.assertEqual(response.status, 404, path)
+            self.assertEqual(await response.json(), missing_body, path)
 
-        response = await client.post("/api/restart", json={}, headers=headers)
+        for path in (
+            "/api/restart", "/api/config/reload", "/api/permissions/group", "/api/admin/logout"
+        ):
+            for with_csrf in (headers, {}):
+                response = await client.post(path, json={"mode": "soft"}, headers=with_csrf)
+                self.assertEqual(response.status, 404, path)
+                self.assertEqual(await response.json(), missing_body, path)
+
+        response = await client.patch("/api/config", json={})
         self.assertEqual(response.status, 404)
+
+    async def test_public_page_is_the_local_page_in_public_mode(self) -> None:
+        _ui, client, _player = await self._start_client()
+
+        response = await client.get("/")
+        page = await response.text()
+
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertIn('<html lang="zh-Hant" data-mode="public">', page)
+        # no trace of the management sign-in on the page anyone can open
+        for hint in ("admin-login", "admin-logout", "管理登入", "管理密碼", "data-admin-entry"):
+            self.assertNotIn(hint, page)
+        self.assertIn("<title>糖音機網頁控制中心</title>", page)
+        self.assertIn("<small>公開控制中心</small>", page)
+        self.assertNotIn("data-public-text", page)
+        self.assertIn('property="og:image"', page)
+        self.assertIn('src="/assets/app.js', page)
+
+    async def test_link_preview_assets_are_served(self) -> None:
+        _ui, client, _player = await self._start_client()
+
+        for name, kind in (("favicon.svg", "image/svg+xml"), ("og-image.webp", "image/webp")):
+            response = await client.get(f"/assets/{name}")
+            self.assertEqual(response.status, 200, name)
+            self.assertEqual(response.content_type, kind)
 
     async def test_public_unhandled_exception_returns_safe_chinese_error(self) -> None:
         base = self._public_class()
@@ -327,10 +357,7 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("database password=super-secret")
 
         _ui, client, _player = await self._start_client(ExplodingPublicWebUI)
-        response = await client.get(
-            "/api/status",
-            headers=self._proxy_headers(),
-        )
+        response = await client.get("/api/status")
         payload = await response.json()
 
         self.assertEqual(response.status, 500)
@@ -348,10 +375,7 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
                 )
 
         _ui, client, _player = await self._start_client(LeakingPublicWebUI)
-        response = await client.get(
-            "/api/status",
-            headers=self._proxy_headers(),
-        )
+        response = await client.get("/api/status")
         payload = await response.json()
 
         self.assertEqual(response.status, 500)
@@ -368,31 +392,13 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
                 )
 
         _ui, client, _player = await self._start_client(UnsafeClientErrorWebUI)
-        response = await client.get("/api/status", headers=self._proxy_headers())
+        response = await client.get("/api/status")
 
         self.assertEqual(response.status, 400)
         payload = await response.json()
         self.assertEqual(payload, {"ok": False, "error": "請求內容不正確。"})
         self.assertNotIn("private", repr(payload))
         self.assertNotIn("token", repr(payload))
-
-
-class PublicProxyTokenTests(unittest.TestCase):
-    def test_proxy_token_is_created_once_with_high_entropy(self) -> None:
-        try:
-            from musicbot.webui_public import load_or_create_proxy_token
-        except ImportError as exc:
-            self.fail(f"public proxy token support is missing: {exc}")
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            token_path = pathlib.Path(temp_dir) / "data" / "proxy.token"
-            first = load_or_create_proxy_token(token_path)
-            second = load_or_create_proxy_token(token_path)
-
-            self.assertEqual(first, second)
-            self.assertEqual(token_path.read_text(encoding="utf-8"), first)
-            self.assertGreaterEqual(len(first), 64)
-            self.assertNotIn("\n", first)
 
 
 class PublicWebUIOptionsFileTests(unittest.TestCase):
