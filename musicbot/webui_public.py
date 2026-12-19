@@ -60,6 +60,10 @@ _SAFE_CLIENT_ERRORS = {
     409: "目前狀態無法完成此操作。",
 }
 _WRITE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
+# Once the site is on the internet, scanners try /.env, /info.php and the like all
+# day. A path or method the site does not have is their noise, not a fault, so it
+# goes to DEBUG and stays out of the INFO log the management Logs page shows.
+_PROBE_STATUSES = {404, 405}
 _ENTRY_ROUTE = "admin-entry"
 # what the logs show instead of the secret entry path
 _ENTRY_LOG_PATH = "/<管理入口>"
@@ -268,7 +272,7 @@ class MusicBotPublicWebUI(MusicBotWebUI):
 
     def _as_unknown_route(self, request: web.Request) -> web.Response:
         """Answer exactly as aiohttp's own 404 does once it passes through _guarded."""
-        log.warning(
+        log.debug(
             "Public Web UI returned HTTP %s for %s %s", 404, request.method, self._log_path(request)
         )
         return self._safe_error(404)
@@ -301,7 +305,8 @@ class MusicBotPublicWebUI(MusicBotWebUI):
         try:
             response = await handler(request)
         except web.HTTPException as exc:
-            log.warning(
+            log.log(
+                logging.DEBUG if exc.status in _PROBE_STATUSES else logging.WARNING,
                 "Public Web UI returned HTTP %s for %s %s",
                 exc.status,
                 request.method,

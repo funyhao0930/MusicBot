@@ -1,4 +1,5 @@
 import configparser
+import logging
 import pathlib
 import tempfile
 import unittest
@@ -399,6 +400,28 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload, {"ok": False, "error": "請求內容不正確。"})
         self.assertNotIn("private", repr(payload))
         self.assertNotIn("token", repr(payload))
+
+    async def test_scanner_probes_stay_out_of_the_warning_log(self) -> None:
+        base = self._public_class()
+
+        class RefusingWebUI(base):
+            async def _handle_status(self, _request):
+                return web.json_response({"error": "bad"}, status=400)
+
+        ui, client, _player = await self._start_client(RefusingWebUI)
+
+        with self.assertLogs("musicbot.webui_public", level="DEBUG") as logs:
+            for path in ("/.env", "/info.php", "/wp-admin/setup.php", "/actuator/env"):
+                self.assertEqual((await client.get(path)).status, 404)
+            self.assertEqual((await client.options("/")).status, 405)
+            self.assertEqual((await client.get("/api/config")).status, 404)
+            # a real feature refusing a request is still worth a warning
+            self.assertEqual((await client.get("/api/status")).status, 400)
+
+        warnings = [record.getMessage() for record in logs.records if record.levelno >= logging.WARNING]
+        self.assertEqual(warnings, ["Public Web UI handler returned HTTP 400 for GET /api/status"])
+        # the probes are still there for anyone who turns on DEBUG
+        self.assertTrue(any("GET /.env" in line for line in logs.output))
 
 
 class PublicWebUIOptionsFileTests(unittest.TestCase):
