@@ -359,7 +359,7 @@ class WebUIExtendedAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('id="volume-icon"', html)
         self.assertIn('aria-pressed="false"', html)
         self.assertIn('/assets/styles.css?v=27', html)
-        self.assertIn('/assets/app.js?v=48', html)
+        self.assertIn('/assets/app.js?v=49', html)
         # phones open the sidebar as a drawer from the top bar's menu button
         self.assertIn('id="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false"', html)
         self.assertIn('id="nav-scrim"', html)

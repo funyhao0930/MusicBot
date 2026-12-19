@@ -1793,9 +1793,16 @@ function renderPlaylists() {
     button.setAttribute?.("aria-pressed", String(active));
     $(".playlist-tab-name", button).textContent = playlist.name;
     $(".playlist-tab-count", button).textContent = `${playlist.tracks.length} 首`;
+    // a pick only moves the highlight: rebuilding the row under the finger lost its scroll position on an iPhone
+    // (the tapped button was gone and the sideways row went back to the first playlist)
     button.addEventListener("click", () => {
       state.currentPlaylist = playlist.name;
-      renderPlaylists();
+      for (const tab of tabs.children) {
+        const picked = tab === button;
+        tab.classList.toggle("is-active", picked);
+        tab.setAttribute?.("aria-pressed", String(picked));
+      }
+      renderPlaylistEditor();
       void loadPlaylistTitles(playlist.name);
     });
     return button;
