@@ -1777,6 +1777,9 @@ function renderPlaylists() {
     )?.name || "";
   }
   const tabs = $("#playlist-tabs");
+  // the tabs are rebuilt on every pick; emptying the scroller would send it back to the start (on a phone the row
+  // scrolls sideways and jumped back to the first playlist), so it keeps where it was
+  const scrolled = { left: tabs.scrollLeft || 0, top: tabs.scrollTop || 0 };
   tabs.replaceChildren(...state.playlists.map(playlist => {
     const button = document.createElement("button");
     const active = playlist.name === state.currentPlaylist;
@@ -1797,6 +1800,8 @@ function renderPlaylists() {
     });
     return button;
   }));
+  tabs.scrollLeft = scrolled.left;
+  tabs.scrollTop = scrolled.top;
   renderPlaylistEditor();
 }
 
