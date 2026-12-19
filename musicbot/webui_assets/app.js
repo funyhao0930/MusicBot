@@ -71,7 +71,6 @@ const PIXEL_ICONS = {
   home: ["...........", ".....#.....", "....###....", "...#####...", "..#######..", ".#########.", "..#######..", "..##...##..", "..##...##..", "..##...##..", "..........."],
   list: ["...........", "...........", "##.########", "...........", "##.########", "...........", "##.########", "...........", "##.########", "...........", "..........."],
   queue: ["...........", "#######....", "...........", "#######....", "...........", "####..#....", "......##...", "####..###..", "......##...", "......#....", "..........."],
-  key: ["...........", "......###..", ".....#...#.", ".....#.#.#.", ".....#...#.", "....#.###..", "...#.......", "..#........", ".##........", "#.#........", "..........."],
   lock: ["...........", "...#####...", "..#.....#..", "..#.....#..", ".#########.", ".#########.", ".####.####.", ".####.####.", ".#########.", ".#########.", "..........."],
   log: ["...........", "..#######..", "..#.....##.", "..#.###..#.", "..#......#.", "..#.####.#.", "..#......#.", "..#.###..#.", "..#......#.", "..########.", "..........."],
   plus: ["...........", "...........", ".....#.....", ".....#.....", ".....#.....", "..#######..", ".....#.....", ".....#.....", ".....#.....", "...........", "..........."],
@@ -333,11 +332,6 @@ async function api(path, options = {}) {
     payload = { error: "伺服器回傳了無法解析的內容" };
   }
   if (!response.ok) {
-    // a management session that expired or was signed out elsewhere: reload into the public page
-    if (response.status === 401 && isAdminMode()) {
-      toast("管理登入已過期，請重新登入", "error");
-      setTimeout(() => window.location.reload(), 900);
-    }
     const error = new Error(payload.error || `HTTP ${response.status}`);
     // the public proxy rewrites error text, so callers branch on the status instead
     error.status = response.status;
@@ -2080,12 +2074,28 @@ async function loadPermissions() {
 }
 
 // ---------- management sign-in (public site only) ----------
+// the sign-in has no button: the bot serves the dialog only at the owner's secret entry path
+function isAdminEntryPage() {
+  return Boolean(document.documentElement?.hasAttribute?.("data-admin-entry"));
+}
+
+let adminExpiryNoticed = false;
 function syncAdminControls(status) {
-  const entry = $('.nav-item[data-page="admin-login"]');
-  const showEntry = isPublicMode() && Boolean(status?.admin_available);
-  if (entry && entry.hidden === showEntry) entry.hidden = !showEntry;
   const logout = $("#admin-logout");
   if (logout && logout.hidden === isAdminMode()) logout.hidden = !isAdminMode();
+  // the session expired or was signed out elsewhere: reload into the public page
+  if (isAdminMode() && status && !status.admin && !adminExpiryNoticed) {
+    adminExpiryNoticed = true;
+    toast("管理登入已過期，請從秘密入口重新登入", "error");
+    setTimeout(() => window.location.reload(), 900);
+  }
+}
+
+// leaving the entry without signing in: take the secret path out of the address bar
+function leaveAdminEntry() {
+  if (isAdminEntryPage() && window.location.pathname !== "/") {
+    window.history.replaceState(null, "", "/");
+  }
 }
 
 function setAdminLoginError(message) {
@@ -2117,11 +2127,12 @@ async function submitAdminLogin(event) {
   submit.disabled = true;
   setAdminLoginError("");
   try {
-    await api("/api/admin/login", { method: "POST", body: { password } });
+    // the entry path itself takes the password; anywhere else answers like a missing page
+    await api(window.location.pathname, { method: "POST", body: { password } });
     $("#admin-password").value = "";
     toast("已登入管理模式");
-    // the bot serves the page itself in admin mode, so load it again
-    setTimeout(() => window.location.reload(), 400);
+    // the bot serves the page itself in admin mode; replace the entry in the history too
+    setTimeout(() => window.location.replace("/"), 400);
   } catch (error) {
     setAdminLoginError(error.message);
     $("#admin-password").select();
@@ -2132,7 +2143,7 @@ async function submitAdminLogin(event) {
 async function adminLogout() {
   const confirmed = await confirmAction({
     title: "要登出管理模式嗎？",
-    message: "設定、權限、日誌與重啟會再次隱藏，要用時重新輸入密碼即可。",
+    message: "設定、權限、日誌與重啟會再次隱藏，要用時從你的秘密入口重新登入即可。",
     confirmLabel: "登出",
   });
   if (!confirmed) return;
@@ -2651,12 +2662,13 @@ function handleShortcut(event) {
 
 document.addEventListener("DOMContentLoaded", () => {
   $$(".nav-item").forEach(button => button.addEventListener("click", () => {
-    if (button.dataset.page === "admin-login") openAdminLogin();
-    else switchPage(button.dataset.page);
+    switchPage(button.dataset.page);
   }));
   $("#admin-login-form")?.addEventListener("submit", submitAdminLogin);
   $("#admin-login-cancel")?.addEventListener("click", () => closeDialog($("#admin-login-dialog")));
   setupDialogDismiss($("#admin-login-dialog"), "");
+  $("#admin-login-dialog")?.addEventListener("close", leaveAdminEntry);
+  if (isAdminEntryPage()) openAdminLogin();
   $("#admin-logout")?.addEventListener("click", adminLogout);
   $$('[data-action]').forEach(button => button.addEventListener("click", () => {
     kickTransportGlyph(button);

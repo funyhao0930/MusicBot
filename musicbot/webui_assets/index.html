@@ -61,11 +61,6 @@
           <svg class="i" data-px="log" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
           <span>日誌</span>
         </button>
-        <!-- public site only: opens the management sign-in instead of a page (app.js shows it when a password is set) -->
-        <button class="nav-item" data-page="admin-login" type="button" title="管理登入" hidden>
-          <svg class="i" data-px="key" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>
-          <span>管理</span>
-        </button>
       </nav>
 
       <div class="sidebar-prefs" id="sidebar-prefs">
@@ -391,7 +386,7 @@
       </div>
     </form>
   </dialog>
-  <!-- the public site's management sign-in: the bot checks the password and keeps the session in an HttpOnly cookie -->
+  <!-- the public site's management sign-in, served only at the secret entry path: the bot checks the password and keeps the session in an HttpOnly cookie -->
   <dialog class="playlist-dialog" id="admin-login-dialog" aria-labelledby="admin-login-title" aria-describedby="admin-login-hint" closedby="any">
     <form id="admin-login-form" method="dialog">
       <div class="playlist-dialog-heading">
@@ -419,6 +414,6 @@
   <script src="/assets/lumen.js?v=5" defer></script>
   <script src="/assets/lumen-bundle.js?v=1" defer></script>
   <script src="/assets/lumen-bridge.js?v=7" defer></script>
-  <script src="/assets/app.js?v=45" defer></script>
+  <script src="/assets/app.js?v=46" defer></script>
 </body>
 </html>

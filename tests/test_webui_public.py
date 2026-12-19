@@ -211,8 +211,9 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
         payload = await response.json()
 
         self.assertEqual(response.status, 200)
-        self.assertFalse(payload["admin"])
-        self.assertFalse(payload["admin_available"])
+        # visitors are not even told that a management sign-in exists
+        self.assertNotIn("admin", payload)
+        self.assertNotIn("admin_available", payload)
 
     async def test_public_write_requires_the_csrf_token(self) -> None:
         ui, client, player = await self._start_client()
@@ -285,8 +286,8 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
                 ("DELETE", "/api/playlists/{name}/{index}"),
                 ("POST", "/api/playlists/{name}/queue"),
                 ("POST", "/api/playlists/{name}/tracks"),
-                # signing in and out of the management pages
-                ("POST", "/api/admin/login"),
+                # the secret sign-in entry; every other single-segment path is a 404
+                ("*", "/{entry}"),
                 ("POST", "/api/admin/logout"),
                 # management: answers only to a signed-in browser
                 ("GET", "/api/config"),
@@ -300,20 +301,27 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
             },
         )
 
-    async def test_management_endpoints_refuse_visitors(self) -> None:
+    async def test_management_endpoints_look_missing_to_visitors(self) -> None:
         ui, client, _player = await self._start_client()
         headers = {"X-MusicBot-CSRF": ui.csrf_token}
+        missing = await client.get("/api/no-such-thing")
+        missing_body = await missing.json()
 
         for path in ("/api/config", "/api/permissions", "/api/logs"):
             response = await client.get(path)
-            self.assertEqual(response.status, 401, path)
+            self.assertEqual(response.status, 404, path)
+            self.assertEqual(await response.json(), missing_body, path)
 
-        for path in ("/api/restart", "/api/config/reload", "/api/permissions/group"):
-            response = await client.post(path, json={"mode": "soft"}, headers=headers)
-            self.assertEqual(response.status, 401, path)
+        for path in (
+            "/api/restart", "/api/config/reload", "/api/permissions/group", "/api/admin/logout"
+        ):
+            for with_csrf in (headers, {}):
+                response = await client.post(path, json={"mode": "soft"}, headers=with_csrf)
+                self.assertEqual(response.status, 404, path)
+                self.assertEqual(await response.json(), missing_body, path)
 
-        response = await client.patch("/api/config", json={}, headers=headers)
-        self.assertEqual(response.status, 401)
+        response = await client.patch("/api/config", json={})
+        self.assertEqual(response.status, 404)
 
     async def test_public_page_is_the_local_page_in_public_mode(self) -> None:
         _ui, client, _player = await self._start_client()
@@ -324,6 +332,9 @@ class PublicWebUIAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertIn('<html lang="zh-Hant" data-mode="public">', page)
+        # no trace of the management sign-in on the page anyone can open
+        for hint in ("admin-login", "admin-logout", "管理登入", "管理密碼", "data-admin-entry"):
+            self.assertNotIn(hint, page)
         self.assertIn("<title>糖音機網頁控制中心</title>", page)
         self.assertIn("<small>公開控制中心</small>", page)
         self.assertNotIn("data-public-text", page)

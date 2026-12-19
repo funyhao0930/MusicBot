@@ -4,7 +4,9 @@ It binds to loopback only and is published by Tailscale Funnel, which terminates
 HTTPS. Visitors get the same page as the local Web UI in public mode, with media
 input limited to searches and YouTube links. Settings, permissions, logs and
 restarts answer only to a browser signed in with the management password
-(see musicbot/webui_admin.py).
+(see musicbot/webui_admin.py). The sign-in itself has no link anywhere: it lives at
+a secret entry path, and without it the login and the management endpoints answer
+exactly like pages that do not exist.
 """
 
 from __future__ import annotations
@@ -58,6 +60,14 @@ _SAFE_CLIENT_ERRORS = {
     409: "目前狀態無法完成此操作。",
 }
 _WRITE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
+_ENTRY_ROUTE = "admin-entry"
+# what the logs show instead of the secret entry path
+_ENTRY_LOG_PATH = "/<管理入口>"
+_ADMIN_DIALOG = re.compile(
+    r'[ \t]*<!-- the public site\'s management sign-in[^\n]*-->\n'
+    r'[ \t]*<dialog [^>]*id="admin-login-dialog"[\s\S]*?</dialog>\n'
+)
+_ADMIN_LOGOUT = re.compile(r'[ \t]*<button [^>]*id="admin-logout"[^>]*>[^<]*</button>\n')
 # urllib (and so yt-dlp) silently drops tabs and newlines, which turns
 # "http\n://127.0.0.1/" back into a working URL after validation.
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
@@ -139,18 +149,31 @@ def validate_public_media_input(raw_value: Any) -> str:
     raise ValueError("Only direct YouTube video and playlist URLs are allowed")
 
 
-def build_public_html(local_html: str, *, origin: str = "", admin: bool = False) -> str:
+def build_public_html(
+    local_html: str, *, origin: str = "", admin: bool = False, entry: bool = False
+) -> str:
     """Turn the local index.html into the public page without forking its markup.
 
     `admin` marks a browser signed in with the management password: the page then
-    shows the management pages the public mode hides.
+    shows the management pages the public mode hides. `entry` is the page at the
+    secret entry path, the only one that carries the sign-in dialog.
     """
     mode = "admin" if admin else "public"
     page = local_html.replace("\r\n", "\n")
     marker = '<html lang="zh-Hant">'
     if page.count(marker) != 1:
         raise ValueError("index.html must contain exactly one <html lang=\"zh-Hant\">")
-    page = page.replace(marker, f'<html lang="zh-Hant" data-mode="{mode}">')
+    entry_mark = " data-admin-entry" if entry and not admin else ""
+    page = page.replace(marker, f'<html lang="zh-Hant" data-mode="{mode}"{entry_mark}>')
+    # nothing on an ordinary public page hints that a sign-in exists
+    if not entry_mark:
+        page, found = _ADMIN_DIALOG.subn("", page, count=1)
+        if found != 1:
+            raise ValueError("index.html must contain the management sign-in dialog once")
+    if not admin:
+        page, found = _ADMIN_LOGOUT.subn("", page, count=1)
+        if found != 1:
+            raise ValueError("index.html must contain the management sign-out button once")
     page = re.sub(r"<title>[^<]*</title>", f"<title>{SITE_TITLE}</title>", page, count=1)
     page = _PUBLIC_TEXT.sub(
         lambda m: f"<{m['tag']}{m['before']}{m['after']}>{m['text']}</{m['tag']}>", page
@@ -212,18 +235,43 @@ class MusicBotPublicWebUI(MusicBotWebUI):
         return bool(request.get("musicbot_admin"))
 
     def _status_extra(self, request: web.Request) -> Dict[str, Any]:
-        return {
-            "admin": self._is_admin(request),
-            "admin_available": self.admin_auth.configured,
-        }
+        # only a signed-in browser hears about management at all
+        return {"admin": True} if self._is_admin(request) else {}
 
     def _require_admin(self, handler: Any) -> Any:
         async def admin_only(request: web.Request) -> web.StreamResponse:
             if not self._is_admin(request):
-                return self._error("請先登入管理模式", status=401)
+                return self._as_unknown_route(request)
             return await handler(request)
 
+        admin_only.musicbot_admin_only = True  # type: ignore[attr-defined]
         return admin_only
+
+    @staticmethod
+    def _is_entry_route(request: web.Request) -> bool:
+        return getattr(request.match_info.route, "name", None) == _ENTRY_ROUTE
+
+    def _log_path(self, request: web.Request) -> str:
+        # wrong guesses are logged as typed, so they stay apart from the owner's visits
+        if self._is_entry_route(request) and self.admin_auth.entry_matches(
+            request.match_info.get("entry", "")
+        ):
+            return _ENTRY_LOG_PATH
+        return request.path
+
+    def _hidden_from_visitor(self, request: web.Request) -> bool:
+        """A wrong entry path, or a management endpoint without a session."""
+        if self._is_entry_route(request):
+            return not self.admin_auth.entry_matches(request.match_info.get("entry", ""))
+        handler = getattr(request.match_info, "handler", None)
+        return bool(getattr(handler, "musicbot_admin_only", False)) and not self._is_admin(request)
+
+    def _as_unknown_route(self, request: web.Request) -> web.Response:
+        """Answer exactly as aiohttp's own 404 does once it passes through _guarded."""
+        log.warning(
+            "Public Web UI returned HTTP %s for %s %s", 404, request.method, self._log_path(request)
+        )
+        return self._safe_error(404)
 
     @web.middleware
     async def _public_security_middleware(
@@ -238,6 +286,9 @@ class MusicBotPublicWebUI(MusicBotWebUI):
             _ADMIN_REQUEST.reset(admin_token)
 
     async def _guarded(self, request: web.Request, handler: Any) -> web.StreamResponse:
+        # before the CSRF check, which a real route would answer and a missing one would not
+        if self._hidden_from_visitor(request):
+            return self._as_unknown_route(request)
 
         route_status = getattr(request.match_info.route, "status", None)
         if request.method in _WRITE_METHODS and route_status != 404:
@@ -254,7 +305,7 @@ class MusicBotPublicWebUI(MusicBotWebUI):
                 "Public Web UI returned HTTP %s for %s %s",
                 exc.status,
                 request.method,
-                request.path,
+                self._log_path(request),
             )
             return self._safe_error(exc.status)
         except Exception as exc:
@@ -262,7 +313,7 @@ class MusicBotPublicWebUI(MusicBotWebUI):
                 "Public Web UI request failed (%s) for %s %s",
                 type(exc).__name__,
                 request.method,
-                request.path,
+                self._log_path(request),
             )
             return self._safe_server_error()
 
@@ -279,13 +330,13 @@ class MusicBotPublicWebUI(MusicBotWebUI):
                 "Public Web UI handler returned HTTP %s for %s %s",
                 response.status,
                 request.method,
-                request.path,
+                self._log_path(request),
             )
             # the sign-in answers are written for visitors already, and a signed-in
             # owner needs the real reason a setting or permission was refused
             if (
                 response.status < 500
-                and (request.path.startswith("/api/admin/") or self._is_admin(request))
+                and (self._is_entry_route(request) or self._is_admin(request))
             ):
                 return response
             return self._safe_error(response.status)
@@ -314,8 +365,7 @@ class MusicBotPublicWebUI(MusicBotWebUI):
                 # browsers ask for this on their own; answer with the site icon instead of a 404
                 web.get("/favicon.ico", self._handle_favicon),
                 *public_api_routes(self),
-                web.post("/api/admin/login", self._handle_admin_login),
-                web.post("/api/admin/logout", self._handle_admin_logout),
+                web.post("/api/admin/logout", admin(self._handle_admin_logout)),
                 web.get("/api/config", admin(self._handle_config)),
                 web.patch("/api/config", admin(self._handle_config_patch)),
                 web.post("/api/config/reload", admin(self._handle_config_reload)),
@@ -324,6 +374,9 @@ class MusicBotPublicWebUI(MusicBotWebUI):
                 web.patch("/api/permissions", admin(self._handle_permissions_patch)),
                 web.post("/api/permissions/group", admin(self._handle_permission_group)),
                 web.post("/api/restart", admin(self._handle_restart)),
+                # last, so every real single-segment path wins; any other one that
+                # is not the secret entry answers like a missing page
+                web.route("*", "/{entry}", self._handle_admin_entry, name=_ENTRY_ROUTE),
             ]
         )
         return app
@@ -357,6 +410,33 @@ class MusicBotPublicWebUI(MusicBotWebUI):
 
     async def _handle_favicon(self, _request: web.Request) -> web.StreamResponse:
         return web.Response(status=302, headers={"Location": "/assets/favicon.svg"})
+
+    async def _handle_admin_entry(self, request: web.Request) -> web.StreamResponse:
+        # _guarded already turned away every path that is not the entry
+        if request.method == "POST":
+            return await self._handle_admin_login(request)
+        if request.method != "GET":
+            return self._as_unknown_route(request)
+        if self._is_admin(request):
+            return web.Response(status=302, headers={"Location": "/"})
+        index_file = self.asset_dir / "index.html"
+        if not index_file.is_file():
+            return self._error("Web UI assets are missing", status=500)
+        page = build_public_html(
+            index_file.read_text(encoding="utf-8"),
+            origin=self._request_origin(request),
+            entry=True,
+        )
+        return web.Response(
+            text=page,
+            content_type="text/html",
+            charset="utf-8",
+            headers={
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "same-origin",
+                "X-Robots-Tag": "noindex, nofollow",
+            },
+        )
 
     async def _handle_admin_login(self, request: web.Request) -> web.Response:
         try:

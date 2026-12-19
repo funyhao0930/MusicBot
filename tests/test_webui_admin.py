@@ -1,3 +1,5 @@
+import contextlib
+import io
 import pathlib
 import tempfile
 import unittest
@@ -15,14 +17,23 @@ from musicbot.webui_admin import (
     AdminLocked,
     AdminNotConfigured,
     AdminWrongPassword,
+    entry_path_for,
     hash_password,
     main,
+    read_entry_file,
     verify_password,
+    write_entry_file,
     write_password_file,
 )
 from tests.test_webui import _FakePlayer
 
 PASSWORD = "correct horse battery"
+
+
+def _enable(password_path: pathlib.Path, password: str = PASSWORD) -> str:
+    """Set a password and a secret entry, as the command does; return the entry."""
+    write_password_file(password_path, password)
+    return write_entry_file(entry_path_for(password_path))
 
 
 class _Clock:
@@ -64,18 +75,46 @@ class AdminAuthTests(unittest.TestCase):
         self.clock = _Clock()
         self.auth = AdminAuth(self.path, session_ttl=3600, clock=self.clock)
 
-    def test_login_is_off_until_a_password_is_set(self) -> None:
+    def test_login_is_off_until_a_password_and_an_entry_are_set(self) -> None:
         self.assertFalse(self.auth.configured)
         with self.assertRaises(AdminNotConfigured):
             self.auth.login(PASSWORD)
 
         write_password_file(self.path, PASSWORD)
+        self.assertFalse(self.auth.configured)
+        entry = write_entry_file(entry_path_for(self.path))
 
         self.assertTrue(self.auth.configured)
+        self.assertTrue(self.auth.entry_matches(entry))
         self.assertTrue(self.auth.session_valid(self.auth.login(PASSWORD)))
 
-    def test_sessions_expire(self) -> None:
+    def test_only_the_current_entry_matches(self) -> None:
+        entry = _enable(self.path)
+
+        for wrong in ("", "admin", entry[:-1], entry + "x", entry.upper() if entry.upper() != entry else "Z" * 22):
+            with self.subTest(wrong=wrong):
+                self.assertFalse(self.auth.entry_matches(wrong))
+
+        # a new entry takes over at once, without a restart
+        new_entry = write_entry_file(entry_path_for(self.path))
+        self.assertFalse(self.auth.entry_matches(entry))
+        self.assertTrue(self.auth.entry_matches(new_entry))
+
+        # no password, no entry
+        self.path.unlink()
+        self.assertFalse(self.auth.entry_matches(new_entry))
+
+    def test_a_short_or_odd_entry_file_is_ignored(self) -> None:
         write_password_file(self.path, PASSWORD)
+        entry_path = entry_path_for(self.path)
+        for text in ("short", "has a space in it ok", "slash/inside/the/entry", "x" * 65):
+            with self.subTest(text=text):
+                entry_path.write_text(text, encoding="utf-8")
+                self.assertEqual(read_entry_file(entry_path), "")
+                self.assertFalse(self.auth.configured)
+
+    def test_sessions_expire(self) -> None:
+        _enable(self.path)
         token = self.auth.login(PASSWORD)
 
         self.clock.now += 3599
@@ -84,7 +123,7 @@ class AdminAuthTests(unittest.TestCase):
         self.assertFalse(self.auth.session_valid(token))
 
     def test_tampered_or_foreign_tokens_are_rejected(self) -> None:
-        write_password_file(self.path, PASSWORD)
+        _enable(self.path)
         token = self.auth.login(PASSWORD)
         expires, nonce, signature = token.split(".")
 
@@ -100,7 +139,7 @@ class AdminAuthTests(unittest.TestCase):
                 self.assertFalse(self.auth.session_valid(forged))
 
     def test_changing_or_removing_the_password_signs_everyone_out(self) -> None:
-        write_password_file(self.path, PASSWORD)
+        _enable(self.path)
         token = self.auth.login(PASSWORD)
 
         write_password_file(self.path, "a brand new password")
@@ -111,7 +150,7 @@ class AdminAuthTests(unittest.TestCase):
         self.assertFalse(self.auth.session_valid(token))
 
     def test_sessions_survive_a_restart(self) -> None:
-        write_password_file(self.path, PASSWORD)
+        _enable(self.path)
         token = self.auth.login(PASSWORD)
 
         restarted = AdminAuth(self.path, session_ttl=3600, clock=self.clock)
@@ -119,7 +158,7 @@ class AdminAuthTests(unittest.TestCase):
         self.assertTrue(restarted.session_valid(token))
 
     def test_wrong_passwords_lock_the_login_with_a_growing_wait(self) -> None:
-        write_password_file(self.path, PASSWORD)
+        _enable(self.path)
 
         for _attempt in range(FREE_ATTEMPTS - 1):
             with self.assertRaises(AdminWrongPassword):
@@ -151,20 +190,56 @@ class AdminAuthTests(unittest.TestCase):
 
 
 class PasswordCommandTests(unittest.TestCase):
+    @staticmethod
+    def _run(argv, answers=()):
+        output = io.StringIO()
+        with patch("musicbot.webui_admin.getpass.getpass", side_effect=list(answers)), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            code = main(argv)
+        return code, output.getvalue()
+
     def test_set_and_remove_the_password(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             target = pathlib.Path(folder) / "admin.password"
+            entry_path = entry_path_for(target)
 
-            with patch("musicbot.webui_admin.getpass.getpass", side_effect=[PASSWORD, PASSWORD]):
-                self.assertEqual(main(["--path", str(target)]), 0)
+            code, output = self._run(["--path", str(target)], [PASSWORD, PASSWORD])
+            self.assertEqual(code, 0)
+            self.assertTrue(verify_password(PASSWORD, target.read_text(encoding="utf-8")))
+            entry = read_entry_file(entry_path)
+            self.assertTrue(entry)
+            self.assertIn(f"/{entry}", output)
+
+            code, _output = self._run(["--path", str(target)], [PASSWORD, "different one"])
+            self.assertEqual(code, 1)
             self.assertTrue(verify_password(PASSWORD, target.read_text(encoding="utf-8")))
 
-            with patch("musicbot.webui_admin.getpass.getpass", side_effect=[PASSWORD, "different one"]):
-                self.assertEqual(main(["--path", str(target)]), 1)
-            self.assertTrue(verify_password(PASSWORD, target.read_text(encoding="utf-8")))
+            # a new password keeps the bookmarked entry
+            code, _output = self._run(["--path", str(target)], ["another password!", "another password!"])
+            self.assertEqual(code, 0)
+            self.assertEqual(read_entry_file(entry_path), entry)
 
-            self.assertEqual(main(["--path", str(target), "--remove"]), 0)
+            self.assertEqual(self._run(["--path", str(target), "--remove"])[0], 0)
             self.assertFalse(target.exists())
+            self.assertFalse(entry_path.exists())
+
+    def test_show_and_replace_the_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            target = pathlib.Path(folder) / "admin.password"
+
+            # nothing to show before a password is set
+            self.assertEqual(self._run(["--path", str(target), "--show-entry"])[0], 1)
+
+            entry = _enable(target)
+            code, output = self._run(["--path", str(target), "--show-entry"])
+            self.assertEqual(code, 0)
+            self.assertIn(f"/{entry}", output)
+
+            code, output = self._run(["--path", str(target), "--new-entry"])
+            new_entry = read_entry_file(entry_path_for(target))
+            self.assertEqual(code, 0)
+            self.assertNotEqual(new_entry, entry)
+            self.assertIn(f"/{new_entry}", output)
 
 
 class PublicAdminFlowTests(unittest.IsolatedAsyncioTestCase):
@@ -211,29 +286,92 @@ class PublicAdminFlowTests(unittest.IsolatedAsyncioTestCase):
     def _csrf(self):
         return {"X-MusicBot-CSRF": self.ui.csrf_token}
 
-    async def _login(self, password=PASSWORD):
+    async def _login(self, password=PASSWORD, entry=None):
         return await self.client.post(
-            "/api/admin/login", json={"password": password}, headers=self._csrf()
+            f"/{entry or self.entry}", json={"password": password}, headers=self._csrf()
         )
 
-    async def test_login_says_when_no_password_is_set(self) -> None:
-        response = await self._login()
-        payload = await response.json()
+    async def _missing_page(self):
+        response = await self.client.get("/no-such-page")
+        return response.status, await response.json()
 
-        self.assertEqual(response.status, 403)
-        self.assertEqual(payload["code"], "not_configured")
-        self.assertEqual(payload["error"], "管理登入尚未啟用")
+    async def test_without_the_entry_the_login_looks_like_a_missing_page(self) -> None:
+        missing = await self._missing_page()
+        self.assertEqual(missing[0], 404)
+
+        # before any password is set, even a well-formed entry is just a missing page
+        self.entry = "A" * 22
+        response = await self._login()
+        self.assertEqual((response.status, await response.json()), missing)
+
+        self.entry = _enable(self.password_path)
+        for path in (
+            "/admin", "/login", "/api/admin/login", f"/{self.entry[:-1]}", f"/{self.entry}x"
+        ):
+            for method in ("GET", "POST", "PATCH"):
+                for headers in (self._csrf(), {}):
+                    with self.subTest(path=path, method=method, csrf=bool(headers)):
+                        response = await self.client.request(
+                            method, path, json={"password": PASSWORD}, headers=headers
+                        )
+                        self.assertEqual((response.status, await response.json()), missing)
+                        self.assertNotIn(SESSION_COOKIE, response.cookies)
+
+        # guesses without the entry never count towards the lock
+        self.assertEqual(self.ui.admin_auth.retry_after(), 0)
+        self.assertEqual((await self._login()).status, 200)
+
+    async def test_only_the_entry_page_carries_the_sign_in(self) -> None:
+        self.entry = _enable(self.password_path)
+
+        public = await (await self.client.get("/")).text()
+        self.assertNotIn("admin-login-dialog", public)
+
+        response = await self.client.get(f"/{self.entry}", allow_redirects=False)
+        page = await response.text()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertIn("noindex", response.headers["X-Robots-Tag"])
+        self.assertIn('data-mode="public" data-admin-entry>', page)
+        self.assertIn('id="admin-login-dialog"', page)
+        self.assertNotIn(self.entry, page)
+
+        await self._login()
+        signed_in = await self.client.get(f"/{self.entry}", allow_redirects=False)
+        self.assertEqual(signed_in.status, 302)
+        self.assertEqual(signed_in.headers["Location"], "/")
+
+    async def test_the_entry_never_reaches_the_log(self) -> None:
+        self.entry = _enable(self.password_path)
+
+        with self.assertLogs("musicbot.webui_public", level="DEBUG") as logs:
+            await self._login("wrong password!")
+            await self.client.request("PUT", f"/{self.entry}")
+            await self._login()
+            await self.client.get("/admin-guess")
+
+        self.assertFalse([line for line in logs.output if self.entry in line])
+        self.assertTrue([line for line in logs.output if "POST /<管理入口>" in line])
+        # a stranger's guess is logged as typed, apart from the owner's visits
+        self.assertTrue([line for line in logs.output if "GET /admin-guess" in line])
 
     async def test_login_needs_the_csrf_token(self) -> None:
-        write_password_file(self.password_path, PASSWORD)
+        self.entry = _enable(self.password_path)
 
-        response = await self.client.post("/api/admin/login", json={"password": PASSWORD})
+        response = await self.client.post(f"/{self.entry}", json={"password": PASSWORD})
 
         self.assertEqual(response.status, 403)
         self.assertNotIn(SESSION_COOKIE, response.cookies)
 
+    async def test_a_new_entry_replaces_the_old_one_without_a_restart(self) -> None:
+        old_entry = _enable(self.password_path)
+        self.entry = write_entry_file(entry_path_for(self.password_path))
+
+        self.assertEqual((await self._login(entry=old_entry)).status, 404)
+        self.assertEqual((await self._login()).status, 200)
+
     async def test_wrong_password_is_refused_and_eventually_locked(self) -> None:
-        write_password_file(self.password_path, PASSWORD)
+        self.entry = _enable(self.password_path)
 
         for _attempt in range(FREE_ATTEMPTS):
             response = await self._login("wrong password!")
@@ -248,7 +386,7 @@ class PublicAdminFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(locked.headers["Retry-After"], str(payload["retry_after"]))
 
     async def test_signed_in_browser_unlocks_management_until_it_signs_out(self) -> None:
-        write_password_file(self.password_path, PASSWORD)
+        self.entry = _enable(self.password_path)
 
         response = await self._login()
         self.assertEqual(response.status, 200)
@@ -260,10 +398,10 @@ class PublicAdminFlowTests(unittest.IsolatedAsyncioTestCase):
 
         status = await (await self.client.get("/api/status")).json()
         self.assertTrue(status["admin"])
-        self.assertTrue(status["admin_available"])
 
         page = await (await self.client.get("/")).text()
         self.assertIn('<html lang="zh-Hant" data-mode="admin">', page)
+        self.assertIn('id="admin-logout"', page)
 
         self.assertEqual((await self.client.get("/api/config")).status, 200)
         self.assertEqual((await self.client.get("/api/permissions")).status, 200)
@@ -287,17 +425,18 @@ class PublicAdminFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(logout.status, 200)
         self.assertEqual(logout.cookies[SESSION_COOKIE].value, "")
 
-        self.assertEqual((await self.client.get("/api/config")).status, 401)
+        self.assertEqual((await self.client.get("/api/config")).status, 404)
+        self.assertNotIn("admin", await (await self.client.get("/api/status")).json())
         page = await (await self.client.get("/")).text()
         self.assertIn('<html lang="zh-Hant" data-mode="public">', page)
 
     async def test_forged_cookie_does_not_unlock_management(self) -> None:
-        write_password_file(self.password_path, PASSWORD)
+        self.entry = _enable(self.password_path)
         self.client.session.cookie_jar.update_cookies({SESSION_COOKIE: "9999999999.abc.forged"})
 
-        self.assertEqual((await self.client.get("/api/config")).status, 401)
+        self.assertEqual((await self.client.get("/api/config")).status, 404)
         status = await (await self.client.get("/api/status")).json()
-        self.assertFalse(status["admin"])
+        self.assertNotIn("admin", status)
 
 
 class PublicAdminCookieTests(unittest.IsolatedAsyncioTestCase):
@@ -307,7 +446,7 @@ class PublicAdminCookieTests(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         password_path = pathlib.Path(folder.name) / "webui-admin.password"
-        write_password_file(password_path, PASSWORD)
+        entry = _enable(password_path)
         bot = SimpleNamespace(
             guilds=[], players={}, _init_time=100.0, init_ok=True, network_outage=False, latency=0.01
         )
@@ -317,7 +456,7 @@ class PublicAdminCookieTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(client.close)
 
         response = await client.post(
-            "/api/admin/login",
+            f"/{entry}",
             json={"password": PASSWORD},
             headers={"X-MusicBot-CSRF": ui.csrf_token},
         )
@@ -336,7 +475,7 @@ class PublicAdminFullAccessTests(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         password_path = pathlib.Path(folder.name) / "webui-admin.password"
-        write_password_file(password_path, PASSWORD)
+        self.entry = _enable(password_path)
 
         self.manager = _AutoPlaylistManager()
         self.manager.get_playlist("mix.txt").data = [
@@ -386,7 +525,7 @@ class PublicAdminFullAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused.status, 400)
 
         login = await self.client.post(
-            "/api/admin/login", json={"password": PASSWORD}, headers=self._csrf()
+            f"/{self.entry}", json={"password": PASSWORD}, headers=self._csrf()
         )
         self.assertEqual(login.status, 200)
 

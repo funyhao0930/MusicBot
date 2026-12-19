@@ -6,6 +6,7 @@
 > 公開網站改成由 bot 直接提供（分支 `direct-public-webui`），**不再經過 Vercel**：
 > Funnel 直接把 `https://<機器名>.<tailnet>.ts.net` 接到 bot 的 8766 埠。
 > 任何人拿到網址都能用播放器；設定、權限、日誌、重啟要先輸入管理密碼。
+> 網站上沒有登入按鈕，登入頁在只有你知道的秘密網址。
 > 部署前要先把這個分支合併進 `master`。
 
 ## 0. 現況盤點（從專案讀出來的）
@@ -17,7 +18,7 @@
 | Opus | Windows 內建 DLL | Linux 要另外裝 `libopus0`，語音才會通 |
 | 本機 Web UI | `127.0.0.1:8765`，`WebUIAutoOpen = yes` | 只接受本機連線、沒有登入，**不能對外開放**；雲端上用公開網站的管理模式取代 |
 | 公開網站 | Vercel 轉送到 `127.0.0.1:8766` | 改成 bot 在 8766 直接提供整個網頁，Funnel 直接接 8766 |
-| 管理密碼 | 新功能，還沒設定 | 在主機上用 `python -m musicbot.webui_admin` 設定，存成 scrypt 雜湊（`data/webui-admin.password`） |
+| 管理密碼 | 新功能，還沒設定 | 在主機上用 `python -m musicbot.webui_admin` 設定，存成 scrypt 雜湊（`data/webui-admin.password`），同時產生秘密登入網址（`data/webui-admin.entry`） |
 | 音檔快取 | `audio_cache/` 約 29MB，`StorageLimitDays = 1` | 不用搬 |
 | yt-dlp cookies／OAuth | `data/` 裡沒有 cookies 檔 | 本機靠住宅 IP，到雲端可能就需要了（見風險 1） |
 | 現有 Dockerfile | `python:3.8-alpine` | 太舊，ARM 上還要自己編 pynacl／cffi，**不採用** |
@@ -98,13 +99,17 @@ sudo -iu musicbot        # 一定要用 bot 的帳號執行，不要用 root
 cd ~/MusicBot && .venv/bin/python -m musicbot.webui_admin
 ```
 
-- 用 root 執行的話，密碼檔會變成 root 擁有、權限 600，bot 讀不到，「管理」入口就會默默消失。
+- 用 root 執行的話，密碼檔會變成 root 擁有、權限 600，bot 讀不到，秘密入口就會默默變成「找不到此功能」。
 
 - 會問兩次密碼，輸入時不會顯示。至少 10 個字元，建議用密碼管理器產生一組長的。
 - 密碼只以 scrypt 雜湊存在 `data/webui-admin.password`，權限是 600。
-- 之後要換密碼就重跑一次。換掉後所有已登入的瀏覽器都會被登出。
-- 要關掉管理登入：`.venv/bin/python -m musicbot.webui_admin --remove`。關掉後公開網站的「管理」入口會自己消失。
-- bot 不用重啟，新密碼馬上生效。
+- 設定完會印出**秘密入口**，例如 `/AbC...`。公開網址後面加上這段就是登入頁，網站上沒有任何登入按鈕或連結。
+  - 把完整網址存成書籤，不要分享。忘了就跑 `--show-entry` 再看一次。
+  - 不小心外流了就跑 `--new-entry` 換一個，舊的立刻失效。
+  - 入口和密碼檔一樣是 600 權限，也要用 `musicbot` 帳號執行。
+- 之後要換密碼就重跑一次，秘密入口不會變。換掉後所有已登入的瀏覽器都會被登出。
+- 要關掉管理登入：`.venv/bin/python -m musicbot.webui_admin --remove`，密碼和入口一起刪掉。
+- bot 不用重啟，新密碼和新入口馬上生效。
 
 ## 6. 煙霧測試：YouTube 能不能抓（最關鍵的一步）
 
@@ -202,9 +207,9 @@ sudo tailscale funnel --bg 8766           # 公開網站 → https://tangyin.<ta
 2. **Always Free 閒置回收**：Oracle 可能回收長期低使用率的 Always Free 主機，音樂 bot 大部分時間 CPU 很低。請到你帳號的 OCI 文件查目前的規則；升級成 Pay As You Go 但只用免費額度的帳號通常不受影響。
 3. **管理密碼是公開網站唯一的一道門**：
    - 密碼用長的、不要跟其他地方共用。
-   - 連續錯 5 次會鎖 1 分鐘，之後每錯一次等待時間加倍，最多 1 小時。
-   - 鎖定是全站共用的：拿到網址的人只要每小時試一次錯的密碼，就能讓管理登入一直鎖著，你自己也進不去。這時用 SSH tunnel 開本機版，不受影響。
-   - 如果 Funnel 會帶來源 IP（`X-Forwarded-For`），之後可以改成依 IP 分開鎖，要先上主機確認。
+   - 不知道秘密入口的人連登入頁都找不到：錯的路徑、沒有入口的登入請求，回應都跟不存在的網頁一模一樣，也不會算進鎖定次數。
+   - 在入口連續錯 5 次會鎖 1 分鐘，之後每錯一次等待時間加倍，最多 1 小時。
+   - 鎖定是全站共用的，所以入口外流的話，別人可以一直讓登入鎖著。這時先跑 `--new-entry` 換入口；急著用就開 SSH tunnel 連本機版，不受影響。
    - 登入有效 12 小時，重啟 bot 不會被登出。
 4. **bot 掛掉時整個網站都打不開**：不像 Vercel 還能顯示「連不到 bot」的頁面。要排查只能 SSH。
 5. **1 OCPU 的負載**：一個伺服器、一條語音串流加 ffmpeg 轉碼很輕鬆。同時開很多伺服器、又常用變速（`DefaultSpeed`）時 CPU 會比較吃緊，切換後用 `htop` 觀察一天。
